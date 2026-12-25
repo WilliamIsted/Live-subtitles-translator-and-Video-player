@@ -31,6 +31,8 @@ import com.example.data.ApiKeyStore
 import com.example.data.ClaudeApi
 import com.example.data.GeminiApi
 import com.example.data.LanguagePacks
+import com.example.data.LiveLine
+import com.example.data.LiveScanner
 import com.example.data.PackStatus
 import com.example.data.PreferencesRepository
 import com.example.data.SubtitleTranslators
@@ -137,6 +139,8 @@ class SubGlassViewModel @JvmOverloads constructor(
 
     private var sampleTickerJob: Job? = null
     private var translateJob: Job? = null
+    private var liveScanJob: Job? = null
+    private val liveScanner = LiveScanner(viewModelScope, translators, show = ::showLiveLine)
     private var prefetchJob: Job? = null
     private var settingsPersistJob: Job? = null
     @Volatile
@@ -306,6 +310,8 @@ class SubGlassViewModel @JvmOverloads constructor(
     fun selectClaudeModel(model: ClaudeModel) = updateSettings { it.copy(claudeModel = model) }
 
     fun selectClaudeEffort(effort: ClaudeEffort) = updateSettings { it.copy(claudeEffort = effort) }
+
+    fun updateQuickDraft(enabled: Boolean) = updateSettings { it.copy(showQuickDraft = enabled) }
 
     fun updateSendImages(enabled: Boolean) = updateSettings { it.copy(sendImagesToApi = enabled) }
 
@@ -542,7 +548,7 @@ class SubGlassViewModel @JvmOverloads constructor(
     }
 
     fun updateScanInterval(intervalMs: Long) {
-        val safe = intervalMs.coerceIn(400L, 4000L)
+        val safe = intervalMs.coerceIn(250L, 4000L)
         updateSliderDebounced(
             transform = { it.copy(scanIntervalMs = safe) },
             updatePending = { it.copy(scanIntervalMs = safe) },
@@ -597,6 +603,8 @@ class SubGlassViewModel @JvmOverloads constructor(
         stopSamplePlayback()
         prefetchJob?.cancel()
         translateJob?.cancel()
+        liveScanJob?.cancel()
+        liveScanner.reset()
         lastInAppFrameSignature = null
         lastVisionOriginal = ""
         translators.onNewVideo()
@@ -756,6 +764,8 @@ class SubGlassViewModel @JvmOverloads constructor(
         stopSamplePlayback()
         prefetchJob?.cancel()
         translateJob?.cancel()
+        liveScanJob?.cancel()
+        liveScanner.reset()
         lastVisionOriginal = ""
         val defaultScene = _uiState.value.activeScene
         _uiState.value = _uiState.value.copy(
@@ -851,83 +861,84 @@ class SubGlassViewModel @JvmOverloads constructor(
             return
         }
         val settings = _uiState.value.settings
-        if (!force && !settings.autoScanHardcoded) return
-        if (translateJob?.isActive == true && !force) {
-            if (!frameBitmap.isRecycled) frameBitmap.recycle()
+        if (!force && (!settings.autoScanHardcoded || translateJob?.isActive == true || liveScanJob?.isActive == true)) {
+            frameBitmap.recycle()
             return
         }
-
-        translateJob?.cancel()
-        translateJob = viewModelScope.launch {
-            // The current translation stays up until there is a different line to translate.
-            val showProgress = { isAutomatic: Boolean ->
-                _uiState.value = _uiState.value.copy(
-                    translationState = AiTranslationState.Translating(isVisionScan = true, isAutomatic = isAutomatic)
-                )
-            }
-            val scan = this
-            var band: Bitmap? = null
-            try {
-                band = withContext(Dispatchers.Default) {
-                    FrameDiffDetector.cropSubtitleBand(
-                        source = frameBitmap,
-                        bandTopPercent = settings.scanBandTopPercent,
-                        bandHeightPercent = settings.scanBandHeightPercent,
-                    )
-                }
-                if (!frameBitmap.isRecycled) frameBitmap.recycle()
-
-                val sig = withContext(Dispatchers.Default) {
-                    FrameDiffDetector.computeSignature(band)
-                }
-                if (!force && !FrameDiffDetector.hasReadableContrast(sig)) {
-                    // Skip solid black/fade frames instantaneously without wasting latency or quota.
-                    return@launch
-                }
-                if (!force && !FrameDiffDetector.hasMeaningfulChange(lastInAppFrameSignature, sig)) {
-                    return@launch
-                }
-                lastInAppFrameSignature = sig
-                if (force) showProgress(false)
-
-                val result = withContext(Dispatchers.IO) {
-                    translators.translateFrame(
-                        band,
-                        settings,
-                        manual = force,
-                        onNewLine = { if (!force) scan.launch(Dispatchers.Main) { showProgress(true) } },
-                    )
-                }
-
-                if (result.detected && result.translatedText.isNotBlank()) {
-                    val isNewLine = result.originalText != lastVisionOriginal
-                    lastVisionOriginal = result.originalText
-                    _uiState.value = _uiState.value.copy(
-                        translationState = AiTranslationState.Active(result)
-                    )
-                    if (isNewLine) {
-                        saveToHistoryIfNew(result, sourceLabel = _uiState.value.localVideoName.ifBlank { "Hardcoded Video" })
-                    }
-                } else {
-                    // Look again even if the picture stays still: the reader can overlook a line.
-                    lastInAppFrameSignature = null
-                    _uiState.value = _uiState.value.copy(translationState = AiTranslationState.Idle)
-                    if (force) _snackbarMessage.tryEmit("No hardcoded subtitle detected in the scan band.")
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.e(TAG, "Hardcoded video frame scan failed", e)
-                _uiState.value = _uiState.value.copy(
-                    translationState = AiTranslationState.Error(
-                        e.localizedMessage ?: "Could not scan video subtitle frame."
-                    )
-                )
-            } finally {
-                if (band != null && !band.isRecycled) band.recycle()
-                if (!frameBitmap.isRecycled) frameBitmap.recycle()
-            }
+        if (force) {
+            translateJob?.cancel()
+            liveScanner.reset()
+            translateJob = viewModelScope.launch { useBand(frameBitmap, settings) { scanOnRequest(it, settings) } }
+        } else {
+            liveScanJob = viewModelScope.launch { useBand(frameBitmap, settings) { scanAutomatically(it, settings) } }
         }
+    }
+
+    /** Runs [use] on the part of the frame that subtitles are in, and recycles both. */
+    private suspend fun useBand(frame: Bitmap, settings: OverlaySettings, use: suspend (Bitmap) -> Unit) {
+        val band = try {
+            withContext(Dispatchers.Default) {
+                FrameDiffDetector.cropSubtitleBand(
+                    source = frame,
+                    bandTopPercent = settings.scanBandTopPercent,
+                    bandHeightPercent = settings.scanBandHeightPercent,
+                )
+            }
+        } finally {
+            frame.recycle()
+        }
+        try {
+            use(band)
+        } finally {
+            band.recycle()
+        }
+    }
+
+    private suspend fun scanAutomatically(band: Bitmap, settings: OverlaySettings) {
+        val signature = withContext(Dispatchers.Default) { FrameDiffDetector.computeSignature(band) }
+        // Solid or unchanged pictures aren't worth reading.
+        if (!FrameDiffDetector.hasReadableContrast(signature)) return
+        if (!FrameDiffDetector.hasMeaningfulChange(lastInAppFrameSignature, signature)) return
+        lastInAppFrameSignature = signature
+        // Look again even if the picture stays still: the reader can overlook a line.
+        if (!liveScanner.scan(band, settings)) lastInAppFrameSignature = null
+    }
+
+    private fun showLiveLine(line: LiveLine) {
+        val next = when (line) {
+            LiveLine.Cleared -> AiTranslationState.Idle
+            LiveLine.Working -> AiTranslationState.Translating(isVisionScan = true, isAutomatic = true)
+            is LiveLine.Failed -> AiTranslationState.Error(line.message)
+            is LiveLine.Shown -> AiTranslationState.Active(line.result)
+        }
+        _uiState.value = _uiState.value.copy(translationState = next)
+        if (line is LiveLine.Shown && !line.isDraft) onFrameTranslated(line.result)
+    }
+
+    private fun onFrameTranslated(result: TranslationResult) {
+        if (result.originalText == lastVisionOriginal) return
+        lastVisionOriginal = result.originalText
+        saveToHistoryIfNew(result, sourceLabel = _uiState.value.localVideoName.ifBlank { "Hardcoded Video" })
+    }
+
+    private suspend fun scanOnRequest(band: Bitmap, settings: OverlaySettings) {
+        _uiState.value = _uiState.value.copy(translationState = AiTranslationState.Translating(isVisionScan = true))
+        val next = try {
+            val result = withContext(Dispatchers.IO) { translators.translateFrame(band, settings, manual = true) }
+            if (result.detected && result.translatedText.isNotBlank()) {
+                onFrameTranslated(result)
+                AiTranslationState.Active(result)
+            } else {
+                _snackbarMessage.tryEmit("No hardcoded subtitle detected in the scan band.")
+                AiTranslationState.Idle
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Hardcoded video frame scan failed", e)
+            AiTranslationState.Error(e.localizedMessage ?: "Could not scan video subtitle frame.")
+        }
+        _uiState.value = _uiState.value.copy(translationState = next)
     }
 
     fun onManualInputChanged(text: String) {

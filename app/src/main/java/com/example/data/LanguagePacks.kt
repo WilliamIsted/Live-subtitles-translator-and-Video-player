@@ -49,12 +49,16 @@ class LanguagePacks(
     val statuses: StateFlow<Map<String, PackStatus>> = _statuses.asStateFlow()
 
     private val mutex = Mutex()
+
+    @Volatile
+    private var hasListed = false
     private val downloads = mutableMapOf<String, Deferred<Boolean>>()
 
     /** Reloads what is on the phone; downloads in progress and failures keep their status. */
     suspend fun refresh() = mutex.withLock {
         try {
             val present = store.downloaded()
+            hasListed = true
             _statuses.update { current ->
                 current.filterValues { it != PackStatus.DOWNLOADED } +
                     present.associateWith { PackStatus.DOWNLOADED }
@@ -80,6 +84,13 @@ class LanguagePacks(
         if (missing.isEmpty()) return true
         onDownloading(missing)
         return missing.map { start(it) }.awaitAll().all { it }
+    }
+
+    /** Whether every language is on the phone already; never downloads anything. */
+    suspend fun areReady(languages: Collection<String>): Boolean {
+        if (missing(languages).isEmpty()) return true
+        if (!hasListed) refresh()
+        return missing(languages).isEmpty()
     }
 
     fun download(language: String) {

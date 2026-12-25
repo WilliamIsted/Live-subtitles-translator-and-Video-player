@@ -31,6 +31,7 @@ fun TranslationEngineSettings(
     onSelectFallback: (TranslationEngine?) -> Unit,
     onSelectClaudeModel: (ClaudeModel) -> Unit,
     onSelectClaudeEffort: (ClaudeEffort) -> Unit,
+    onQuickDraftChange: (Boolean) -> Unit,
     onSendImagesChange: (Boolean) -> Unit,
     onManageLanguages: () -> Unit,
     onManageKeys: () -> Unit,
@@ -94,30 +95,29 @@ fun TranslationEngineSettings(
         Note("Higher effort is slower and costs more. Low suits most subtitles.")
     }
 
+    if (!isOnDevice) {
+        SwitchRow(
+            title = "Show a quick draft first",
+            note = "Shows your phone's own translation until ${engine.label}'s arrives. Only for languages " +
+                "you have downloaded.",
+            checked = settings.showQuickDraft,
+            tag = "quick_draft_switch",
+            onChange = onQuickDraftChange,
+        )
+    }
     if (hostedInUse != null) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text("Send subtitle images", style = MaterialTheme.typography.titleSmall)
-                Note(
-                    "Off: only text is ever sent. On: if your phone can't read a subtitle, a small " +
-                        "picture of it goes to ${hostedInUse.label}, including the film behind the words."
-                )
-            }
-            Switch(
-                checked = settings.sendImagesToApi,
-                onCheckedChange = onSendImagesChange,
-                modifier = Modifier.testTag("send_images_switch"),
-            )
-        }
+        SwitchRow(
+            title = "Send subtitle images",
+            note = "Off: only text is ever sent. On: if your phone can't read a subtitle, a small " +
+                "picture of it goes to ${hostedInUse.label}, including the film behind the words.",
+            checked = settings.sendImagesToApi,
+            tag = "send_images_switch",
+            onChange = onSendImagesChange,
+        )
     }
 
-    if (isOnDevice) {
-        WideButton("Manage language downloads", "manage_languages_button", onManageLanguages)
-    }
+    // Quick drafts need downloaded languages too.
+    WideButton("Manage language downloads", "manage_languages_button", onManageLanguages)
     WideButton("Manage API keys", "manage_api_keys_button", onManageKeys)
 }
 
@@ -142,6 +142,21 @@ private fun <T> ChoiceRow(
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag(tag(option)),
             )
         }
+    }
+}
+
+@Composable
+private fun SwitchRow(title: String, note: String, checked: Boolean, tag: String, onChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            Note(note)
+        }
+        Switch(checked = checked, onCheckedChange = onChange, modifier = Modifier.testTag(tag))
     }
 }
 

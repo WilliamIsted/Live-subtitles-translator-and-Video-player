@@ -109,6 +109,8 @@ data class OverlaySettings(
     val claudeModel: ClaudeModel = ClaudeModel.HAIKU,
     val claudeEffort: ClaudeEffort = ClaudeEffort.LOW,
     val sendImagesToApi: Boolean = false,
+    /** Shows the on-device translation until the one from an API arrives. */
+    val showQuickDraft: Boolean = true,
     val backdropStyle: BackdropStyle = BackdropStyle.COVER_MASK,
     val displayMode: DisplayMode = DisplayMode.DUAL_STACKED,
     val colorPreset: SubtitleColorPreset = SubtitleColorPreset.WHITE,
@@ -118,7 +120,7 @@ data class OverlaySettings(
     val scanBandTopPercent: Float = 0.72f,
     val scanBandHeightPercent: Float = 0.22f,
     val autoScanHardcoded: Boolean = true,
-    val scanIntervalMs: Long = 700L,
+    val scanIntervalMs: Long = 350L,
     val showTextShadow: Boolean = true,
     val captureMode: CaptureSourceMode = CaptureSourceMode.HARDCODED_VISION,
     val passThroughOverlay: Boolean = false,

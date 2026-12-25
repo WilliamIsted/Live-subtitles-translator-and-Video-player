@@ -53,6 +53,8 @@ import com.example.core.FrameDiffDetector
 import com.example.core.LanguageCatalog
 import com.example.core.OverlaySettings
 import com.example.core.TranslationResult
+import com.example.data.LiveLine
+import com.example.data.LiveScanner
 import com.example.data.PreferencesRepository
 import com.example.data.SubtitleTranslators
 import com.example.data.local.SubGlassDatabase
@@ -74,6 +76,7 @@ class SubtitleOverlayService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var windowManager: WindowManager
     private lateinit var translators: SubtitleTranslators
+    private lateinit var liveScanner: LiveScanner
     private lateinit var prefsRepository: PreferencesRepository
     private lateinit var database: SubGlassDatabase
 
@@ -150,6 +153,7 @@ class SubtitleOverlayService : Service() {
                 mainHandler.post { Toast.makeText(this, message, Toast.LENGTH_LONG).show() }
             },
         )
+        liveScanner = LiveScanner(serviceScope, translators, show = ::showLiveLine)
         prefsRepository = PreferencesRepository(applicationContext)
         database = SubGlassDatabase.getInstance(applicationContext)
         createNotificationChannel()
@@ -931,13 +935,13 @@ class SubtitleOverlayService : Service() {
                         val changed = hasContrast && FrameDiffDetector.hasMeaningfulChange(lastFrameSignature, signature)
                         if (changed) {
                             lastFrameSignature = signature
-                            translateCapturedBand(band, settings)
-                        } else {
-                            band.recycle()
+                            // Look again even if the screen stays still: the reader can overlook a line.
+                            if (!liveScanner.scan(band, settings)) lastFrameSignature = null
                         }
+                        band.recycle()
                     }
                 }
-                delay(settings.scanIntervalMs.coerceIn(400L, 4000L))
+                delay(settings.scanIntervalMs.coerceIn(250L, 4000L))
             }
         }
     }
@@ -975,22 +979,25 @@ class SubtitleOverlayService : Service() {
         }
     }
 
-    private suspend fun translateCapturedBand(band: Bitmap, settings: OverlaySettings) {
-        try {
-            OverlayStateBridge.updateTranslation(
-                AiTranslationState.Translating(isVisionScan = true)
-            )
-            updatePillStatusIndicator(isBusy = true)
-            val result = withContext(Dispatchers.IO) {
-                translators.translateFrame(band, settings)
+    private fun showLiveLine(line: LiveLine) {
+        updatePillStatusIndicator(isBusy = line == LiveLine.Working)
+        when (line) {
+            // The previous translation makes way at once, so it can't be taken for the new line's.
+            LiveLine.Working -> {
+                hideBanner()
+                OverlayStateBridge.updateTranslation(AiTranslationState.Translating(isVisionScan = true, isAutomatic = true))
             }
-            if (result.detected && result.translatedText.isNotBlank()) {
-                val isNewLine = result.originalText != lastOriginalLine
-                lastOriginalLine = result.originalText
-                if (isNewLine || isShowingDownloadMessage || subtitleBannerView?.visibility != View.VISIBLE) {
-                    OverlayStateBridge.updateTranslation(AiTranslationState.Active(result))
-                    renderSubtitleResult(result, settings)
-                }
+            LiveLine.Cleared -> hideBanner()
+            is LiveLine.Failed -> {
+                hideBanner()
+                OverlayStateBridge.updateTranslation(AiTranslationState.Error(line.message))
+                OverlayStateBridge.updateStatus { it.copy(lastError = line.message) }
+            }
+            is LiveLine.Shown -> {
+                val result = line.result
+                OverlayStateBridge.updateTranslation(AiTranslationState.Active(result))
+                renderSubtitleResult(result, currentSettings)
+                if (line.isDraft) return
                 OverlayStateBridge.updateStatus {
                     it.copy(
                         lastDetectedLanguage = result.sourceLanguageCode,
@@ -998,26 +1005,18 @@ class SubtitleOverlayService : Service() {
                         lastError = null,
                     )
                 }
-                if (isNewLine) {
-                    saveRecord(result, settings, sourceLabel = "Screen Overlay")
+                if (result.originalText != lastOriginalLine) {
+                    lastOriginalLine = result.originalText
+                    val settings = currentSettings
+                    serviceScope.launch { saveRecord(result, settings, sourceLabel = "Screen Overlay") }
                 }
-            } else {
-                // Look again even if the screen stays still: the reader can overlook a line.
-                lastFrameSignature = null
-                subtitleBannerView?.visibility = View.GONE
             }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.e(TAG, "Overlay frame translation failed", e)
-            hideDownloadMessage()
-            val msg = e.localizedMessage ?: "Frame translation failed"
-            OverlayStateBridge.updateTranslation(AiTranslationState.Error(msg))
-            OverlayStateBridge.updateStatus { it.copy(lastError = msg) }
-        } finally {
-            if (!band.isRecycled) band.recycle()
-            updatePillStatusIndicator(isBusy = false)
         }
+    }
+
+    private fun hideBanner() {
+        isShowingDownloadMessage = false
+        subtitleBannerView?.visibility = View.GONE
     }
 
     private fun retranslateActiveLine(original: String, settings: OverlaySettings) {

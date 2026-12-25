@@ -85,6 +85,7 @@ class EngineSettingsUiTest {
                             onSelectFallback = {},
                             onSelectClaudeModel = { model = it },
                             onSelectClaudeEffort = {},
+                            onQuickDraftChange = {},
                             onSendImagesChange = { images = it },
                             onManageLanguages = {},
                             onManageKeys = {},

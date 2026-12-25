@@ -36,6 +36,7 @@ class PreferencesRepository(private val context: Context) {
         val FALLBACK_ENGINE = stringPreferencesKey("fallback_engine")
         val CLAUDE_MODEL = stringPreferencesKey("claude_model")
         val CLAUDE_EFFORT = stringPreferencesKey("claude_effort")
+        val QUICK_DRAFT = booleanPreferencesKey("show_quick_draft")
         val SEND_IMAGES = booleanPreferencesKey("send_images_to_api")
         val BACKDROP_STYLE = stringPreferencesKey("backdrop_style")
         val DISPLAY_MODE = stringPreferencesKey("display_mode")
@@ -46,7 +47,7 @@ class PreferencesRepository(private val context: Context) {
         val SCAN_BAND_TOP = floatPreferencesKey("scan_band_top_pct")
         val SCAN_BAND_HEIGHT = floatPreferencesKey("scan_band_height_pct")
         val AUTO_SCAN = booleanPreferencesKey("auto_scan_hardcoded")
-        val SCAN_INTERVAL = longPreferencesKey("scan_interval_ms_2") // Renamed when the default became shorter.
+        val SCAN_INTERVAL = longPreferencesKey("scan_interval_ms_3") // Renamed when the default became shorter.
         val SHOW_SHADOW = booleanPreferencesKey("show_text_shadow")
         val CAPTURE_MODE = stringPreferencesKey("capture_source_mode")
         val PASS_THROUGH = booleanPreferencesKey("pass_through_overlay")
@@ -71,6 +72,7 @@ class PreferencesRepository(private val context: Context) {
             fallbackEngine = TranslationEngine.HOSTED.firstOrNull { it.id == this[Keys.FALLBACK_ENGINE] },
             claudeModel = ClaudeModel.fromId(this[Keys.CLAUDE_MODEL].orEmpty()),
             claudeEffort = ClaudeEffort.fromId(this[Keys.CLAUDE_EFFORT].orEmpty()),
+            showQuickDraft = this[Keys.QUICK_DRAFT] ?: true,
             sendImagesToApi = this[Keys.SEND_IMAGES] ?: false,
             backdropStyle = BackdropStyle.fromId(this[Keys.BACKDROP_STYLE] ?: "cover"),
             displayMode = DisplayMode.fromId(this[Keys.DISPLAY_MODE] ?: "dual"),
@@ -81,7 +83,7 @@ class PreferencesRepository(private val context: Context) {
             scanBandTopPercent = this[Keys.SCAN_BAND_TOP] ?: 0.72f,
             scanBandHeightPercent = this[Keys.SCAN_BAND_HEIGHT] ?: 0.22f,
             autoScanHardcoded = this[Keys.AUTO_SCAN] ?: true,
-            scanIntervalMs = this[Keys.SCAN_INTERVAL] ?: 700L,
+            scanIntervalMs = this[Keys.SCAN_INTERVAL] ?: 350L,
             showTextShadow = this[Keys.SHOW_SHADOW] ?: true,
             captureMode = CaptureSourceMode.fromId(this[Keys.CAPTURE_MODE] ?: "vision"),
             passThroughOverlay = this[Keys.PASS_THROUGH] ?: false,
@@ -106,6 +108,7 @@ class PreferencesRepository(private val context: Context) {
             prefs[Keys.FALLBACK_ENGINE] = next.fallbackEngine?.id.orEmpty()
             prefs[Keys.CLAUDE_MODEL] = next.claudeModel.id
             prefs[Keys.CLAUDE_EFFORT] = next.claudeEffort.id
+            prefs[Keys.QUICK_DRAFT] = next.showQuickDraft
             prefs[Keys.SEND_IMAGES] = next.sendImagesToApi
             prefs[Keys.BACKDROP_STYLE] = next.backdropStyle.id
             prefs[Keys.DISPLAY_MODE] = next.displayMode.id

@@ -31,6 +31,7 @@ import com.example.data.TranslationApi
 import com.example.data.TranslationTarget
 import com.example.data.local.SubGlassDatabase
 import com.example.ui.SubGlassViewModel
+import java.time.Duration
 import javax.crypto.KeyGenerator
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -57,6 +58,7 @@ class SubtitleTranslatorsTest {
     private var reading: SubtitleReading? = reading("Hola", 0.9f)
     private var onRead: () -> Unit = {}
     private var onDeviceFails = false
+    private var identified: String? = null
     private var savedKeys = setOf(TranslationEngine.CLAUDE)
     private val prompts = mutableListOf<ApiPrompt>()
     private val answers = ArrayDeque<String>()
@@ -81,6 +83,10 @@ class SubtitleTranslatorsTest {
         },
         onDevice = object : TextTranslator {
             override fun cached(text: String, sourceCode: String, targetCode: String): TranslationResult? = null
+            override suspend fun identify(text: String): String? = identified
+            override suspend fun translateIfReady(
+                text: String, sourceCode: String, targetCode: String, fallbackTag: String?,
+            ): TranslationResult? = null
             override suspend fun translate(
                 text: String, sourceCode: String, targetCode: String, fallbackTag: String?, fromFrame: Boolean,
             ): TranslationResult {
@@ -316,6 +322,7 @@ class SubtitleTranslatorsTest {
         }
         autoScan(100) { it is AiTranslationState.Active }
         reading = null
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2)) // It stays readable for a moment.
         autoScan(300) { it is AiTranslationState.Idle }
         reading = reading("Hola", 0.9f)
         autoScan(500) { it is AiTranslationState.Active }
@@ -384,15 +391,27 @@ class SubtitleTranslatorsTest {
     }
 
     @Test
-    fun `progress is only announced for lines that need translating`() {
-        var announced = 0
-        fun scanCounting() = runBlocking { translators.translateFrame(frame, claude, onNewLine = { announced++ }) }
-        scanCounting()
-        scanCounting()
-        assertEquals(1, announced)
-        reading = reading("Otra frase muy distinta", 0.9f)
-        scanCounting()
-        assertEquals(2, announced)
+    fun `text already in the viewer's language is left alone`() {
+        identified = "en"
+        reading = reading("Directed by John Smith", 0.9f)
+        assertFalse(scan(claude).detected)
+        assertTrue(prompts.isEmpty())
+        assertTrue("a scan by hand still answers", scan(claude, manual = true).detected)
+
+        // Too short to be sure, so it is translated.
+        prompts.clear()
+        reading = reading("No.", 0.9f)
+        assertTrue(scan(claude).detected)
+
+        // Names alone can't be identified on the phone; then the API's answer decides, once.
+        identified = null
+        reading = null
+        prompts.clear()
+        repeat(3) {
+            answers += """{"detected":true,"sourceLanguageCode":"en","originalText":"x","translatedText":"x"}"""
+            assertFalse(scanBand("JOHN SMITH PICTURES", it, claude.copy(sendImagesToApi = true)).detected)
+        }
+        assertEquals(1, prompts.size)
     }
 
     @Test

@@ -664,7 +664,7 @@ internal fun VideoFramePollEffect(
                 }
 
                 if (playing && settings.autoScanHardcoded &&
-                    now - lastScanAt >= settings.scanIntervalMs.coerceIn(400L, 4000L)
+                    now - lastScanAt >= settings.scanIntervalMs.coerceIn(250L, 4000L)
                 ) {
                     lastScanAt = now
                     captureController.captureCurrentFrame()?.let { bitmap ->
@@ -672,7 +672,7 @@ internal fun VideoFramePollEffect(
                     }
                 }
             }
-            delay(100L)
+            delay(50L)
         }
     }
 }

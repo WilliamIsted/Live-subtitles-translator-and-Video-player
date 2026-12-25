@@ -37,6 +37,16 @@ class LineMemory {
         if (lines.size > MAX_LINES) lines.removeLast()
     }
 
+    /** Remembers lettering that needs no translation, so it isn't looked at again. */
+    @Synchronized
+    fun ignore(shape: SubtitleShape, context: Any, result: TranslationResult) {
+        closest(shape, context)?.let(lines::remove)
+        lines.addFirst(Line(context, shape, result.copy(detected = false), failures = ATTEMPTS))
+    }
+
+    @Synchronized
+    fun isEmpty(): Boolean = lines.isEmpty()
+
     @Synchronized
     fun clear() = lines.clear()
 

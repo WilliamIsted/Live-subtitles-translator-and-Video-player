@@ -65,6 +65,7 @@ class TranslationApiTest {
             body.getJSONObject("output_config").getJSONObject("format").getString("type"),
         )
         assertFalse(body.has("fallbacks"))
+        assertEquals("disabled", body.getJSONObject("thinking").getString("type"))
         val content = body.getJSONArray("messages").getJSONObject(0).getJSONArray("content")
         assertEquals("text only", 1, content.length())
     }
@@ -78,6 +79,7 @@ class TranslationApiTest {
         assertEquals("claude-opus-5-6", body.getString("model"))
         assertEquals("high", body.getJSONObject("output_config").getString("effort"))
         assertEquals("default", body.getString("fallbacks"))
+        assertFalse("other models reject this", body.has("thinking"))
         assertEquals("server-side-fallback-2026-07-01", request.getHeader("anthropic-beta"))
         val image = body.getJSONArray("messages").getJSONObject(0).getJSONArray("content").getJSONObject(0)
         assertEquals("abc", image.getJSONObject("source").getString("data"))

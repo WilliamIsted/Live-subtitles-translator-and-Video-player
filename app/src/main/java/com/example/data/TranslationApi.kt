@@ -150,6 +150,10 @@ class ClaudeApi(
                     .put("effort", options.effort.id)
                     .put("format", JSONObject().put("type", "json_schema").put("schema", prompt.schema)),
             )
+        if (options.model == ClaudeModel.HAIKU && options.effort == ClaudeEffort.LOW) {
+            // Answers sooner. Only Haiku allows this.
+            body.put("thinking", JSONObject().put("type", "disabled"))
+        }
         val request = request("messages", key)
         if (options.model.supportsFallback) {
             // Lets Anthropic answer with another model when this one declines a line of dialogue.

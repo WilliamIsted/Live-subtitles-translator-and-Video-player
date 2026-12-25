@@ -21,6 +21,17 @@ private const val MODEL_NAME = "on-device"
 class OnDeviceException(message: String) : Exception(message)
 
 interface TextTranslator : AutoCloseable {
+    /** The ML Kit tag of the language [text] is in, or null when that isn't clear. */
+    suspend fun identify(text: String): String?
+
+    /** Translates only if the languages are on the phone already; otherwise returns null. */
+    suspend fun translateIfReady(
+        text: String,
+        sourceCode: String,
+        targetCode: String,
+        fallbackTag: String?,
+    ): TranslationResult?
+
     fun cached(text: String, sourceCode: String, targetCode: String): TranslationResult?
 
     /** [fallbackTag] is assumed when the language can't be identified. */
@@ -89,9 +100,24 @@ class OnDeviceTextTranslator(
         return result
     }
 
-    private suspend fun detectLanguage(text: String, fallbackTag: String?): String {
-        val detected = OnDeviceText.toMlKitTag(identifier.identifyLanguage(text).await())
+    override suspend fun identify(text: String): String? =
+        OnDeviceText.toMlKitTag(identifier.identifyLanguage(text).await())
             ?.takeIf { TranslateLanguage.fromLanguageTag(it) != null }
+
+    override suspend fun translateIfReady(
+        text: String,
+        sourceCode: String,
+        targetCode: String,
+        fallbackTag: String?,
+    ): TranslationResult? {
+        val source = OnDeviceText.toMlKitTag(sourceCode) ?: identify(text) ?: fallbackTag ?: return null
+        val target = OnDeviceText.toMlKitTag(targetCode) ?: return null
+        if (source == target || !packs.areReady(listOf(source, target))) return null
+        return translate(text, sourceCode, targetCode, fallbackTag, fromFrame = true)
+    }
+
+    private suspend fun detectLanguage(text: String, fallbackTag: String?): String {
+        val detected = identify(text)
         if (detected != null) {
             lastDetectedTag = detected
             return detected
