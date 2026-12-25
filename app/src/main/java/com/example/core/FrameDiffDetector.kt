@@ -1,0 +1,106 @@
+package com.example.core
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Rect
+import kotlin.math.abs
+import kotlin.math.sqrt
+
+/**
+ * Crops the subtitle region from a video frame and detects visual changes
+ * so Gemini Vision is only called when hardcoded subtitle pixels actually change
+ * and contain readable contrast (skipping solid/fade-to-black cuts).
+ */
+object FrameDiffDetector {
+    private const val SIGNATURE_W = 48
+    private const val SIGNATURE_H = 12
+    private const val SIGNATURE_COUNT = SIGNATURE_W * SIGNATURE_H
+    private const val MAX_SEND_WIDTH = 768
+
+    private val scalePaint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val pixelBufferLocal = ThreadLocal.withInitial { IntArray(SIGNATURE_COUNT) }
+
+    fun cropSubtitleBand(
+        source: Bitmap,
+        bandTopPercent: Float,
+        bandHeightPercent: Float,
+    ): Bitmap {
+        val safeTop = if (bandTopPercent.isFinite()) bandTopPercent.coerceIn(0f, 0.90f) else 0.72f
+        val safeHeight = if (bandHeightPercent.isFinite()) bandHeightPercent.coerceIn(0.08f, 1f - safeTop) else 0.22f
+        val srcY = (source.height * safeTop).toInt().coerceIn(0, source.height - 1)
+        val srcH = (source.height * safeHeight).toInt().coerceIn(1, source.height - srcY)
+
+        if (source.width <= MAX_SEND_WIDTH) {
+            return Bitmap.createBitmap(source, 0, srcY, source.width, srcH)
+        }
+
+        // Crop AND downscale in a single Bitmap allocation to slash peak memory and GC pauses.
+        val scale = MAX_SEND_WIDTH.toFloat() / source.width.toFloat()
+        val targetH = maxOf(1, (srcH * scale).toInt())
+        val out = Bitmap.createBitmap(MAX_SEND_WIDTH, targetH, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        val srcRect = Rect(0, srcY, source.width, srcY + srcH)
+        val dstRect = Rect(0, 0, MAX_SEND_WIDTH, targetH)
+        canvas.drawBitmap(source, srcRect, dstRect, scalePaint)
+        return out
+    }
+
+    /**
+     * Computes a compact luminance signature using a single bulk pixel read and thread-local buffer.
+     */
+    fun computeSignature(bitmap: Bitmap): ByteArray {
+        val tiny = Bitmap.createScaledBitmap(bitmap, SIGNATURE_W, SIGNATURE_H, true)
+        val pixels = pixelBufferLocal.get() ?: IntArray(SIGNATURE_COUNT)
+        tiny.getPixels(pixels, 0, SIGNATURE_W, 0, 0, SIGNATURE_W, SIGNATURE_H)
+        if (tiny != bitmap) {
+            tiny.recycle()
+        }
+        val sig = ByteArray(SIGNATURE_COUNT)
+        for (i in 0 until SIGNATURE_COUNT) {
+            val pixel = pixels[i]
+            val r = (pixel shr 16) and 0xFF
+            val g = (pixel shr 8) and 0xFF
+            val b = pixel and 0xFF
+            // Fast integer luma approximation: (77*R + 150*G + 29*B) >> 8
+            sig[i] = ((r * 77 + g * 150 + b * 29) shr 8).toByte()
+        }
+        return sig
+    }
+
+    /**
+     * Single-pass luminance standard deviation check.
+     * Returns false for nearly solid frames (black fades, blank letterbox bars, uniform scenes).
+     */
+    fun hasReadableContrast(signature: ByteArray, minStdDev: Float = 8f): Boolean {
+        val n = signature.size
+        if (n == 0) return false
+        var sum = 0.0
+        var sumSq = 0.0
+        for (b in signature) {
+            val v = (b.toInt() and 0xFF).toDouble()
+            sum += v
+            sumSq += v * v
+        }
+        val mean = sum / n
+        val variance = (sumSq / n) - (mean * mean)
+        return variance > 0.0 && sqrt(variance) >= minStdDev
+    }
+
+    /**
+     * Returns normalized difference [0..1] between two luminance signatures.
+     */
+    fun differenceRatio(previous: ByteArray?, current: ByteArray): Float {
+        if (previous == null || previous.size != current.size || current.isEmpty()) return 1f
+        var diffSum = 0L
+        for (i in current.indices) {
+            val a = previous[i].toInt() and 0xFF
+            val b = current[i].toInt() and 0xFF
+            diffSum += abs(a - b)
+        }
+        return diffSum.toFloat() / (current.size * 255f)
+    }
+
+    fun hasMeaningfulChange(previous: ByteArray?, current: ByteArray, threshold: Float = 0.028f): Boolean =
+        differenceRatio(previous, current) >= threshold
+}

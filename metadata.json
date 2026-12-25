@@ -1,0 +1,6 @@
+{
+  "name": "SubGlass",
+  "description": "Real-time AI video subtitle translator with seamless floating overlay",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

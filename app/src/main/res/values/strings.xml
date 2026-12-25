@@ -1,0 +1,14 @@
+<resources>
+    <string name="app_name">SubGlass</string>
+    <string name="media_permission_title">Allow File Access?</string>
+    <string name="media_permission_body_media">SubGlass asks for your permission before opening any video or picture from storage. Only the specific file you select is accessed—broad storage permissions are never requested.</string>
+    <string name="media_permission_body_subtitle">SubGlass asks for your permission before opening an SRT or VTT subtitle file from storage. Only the specific file you select is accessed—broad storage permissions are never requested.</string>
+    <string name="media_permission_allow">Allow &amp; Choose</string>
+    <string name="media_permission_deny">Deny</string>
+    <string name="media_permission_denied_notice">File access denied — no files were accessed.</string>
+    <string name="overlay_channel_name">Live Subtitle Overlay</string>
+    <string name="overlay_channel_description">Keeps the floating subtitle translator active while watching videos in other apps.</string>
+    <string name="overlay_notif_title">SubGlass overlay active</string>
+    <string name="overlay_notif_text">Tap to return to controls or pause screen captioning.</string>
+    <string name="overlay_action_stop">Stop</string>
+</resources>
