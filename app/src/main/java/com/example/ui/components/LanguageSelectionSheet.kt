@@ -434,10 +434,10 @@ fun LanguageSelectionSheet(
                 Column {
                     Spacer(modifier = Modifier.height(12.dp))
                     Text(
-                        text = if (settings.translationEngine == TranslationEngine.GEMINI) {
+                        text = if (settings.translationEngine != TranslationEngine.ON_DEVICE) {
                             "SUBTITLE TONE"
                         } else {
-                            "SUBTITLE TONE (GEMINI ENGINE ONLY)"
+                            "SUBTITLE TONE (GEMINI AND CLAUDE ONLY)"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,

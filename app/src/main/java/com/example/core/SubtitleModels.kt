@@ -56,13 +56,39 @@ enum class CaptureSourceMode(val id: String, val label: String) {
     }
 }
 
-enum class TranslationEngine(val id: String, val label: String) {
+/** [keyPageUrl] is where the user creates a key, for engines that need one. */
+enum class TranslationEngine(val id: String, val label: String, val keyPageUrl: String? = null) {
     ON_DEVICE("on_device", "On-device"),
-    GEMINI("gemini", "Gemini");
+    GEMINI("gemini", "Gemini", "https://aistudio.google.com/apikey"),
+    CLAUDE("claude", "Claude", "https://platform.claude.com/settings/keys");
 
     companion object {
+        /** Engines that send text to a service, using the user's own key. */
+        val HOSTED: List<TranslationEngine> = entries - ON_DEVICE
+
         fun fromId(id: String): TranslationEngine =
             entries.firstOrNull { it.id == id } ?: ON_DEVICE
+    }
+}
+
+/** [supportsFallback]: another model may answer if this one declines a line. */
+enum class ClaudeModel(val id: String, val label: String, val note: String, val supportsFallback: Boolean) {
+    HAIKU("claude-haiku-5-5", "Haiku", "Haiku 5.5: fastest and by far the cheapest.", false),
+    SONNET("claude-sonnet-5-6", "Sonnet", "Sonnet 5.6: costs about 20 times as much as Haiku.", true),
+    OPUS("claude-opus-5-6", "Opus", "Opus 5.6: the most capable, at about 40 times the cost of Haiku.", true);
+
+    companion object {
+        fun fromId(id: String): ClaudeModel = entries.firstOrNull { it.id == id } ?: HAIKU
+    }
+}
+
+enum class ClaudeEffort(val id: String, val label: String) {
+    LOW("low", "Low"),
+    MEDIUM("medium", "Medium"),
+    HIGH("high", "High");
+
+    companion object {
+        fun fromId(id: String): ClaudeEffort = entries.firstOrNull { it.id == id } ?: LOW
     }
 }
 
@@ -78,6 +104,11 @@ data class OverlaySettings(
     val recentTargetCodes: List<String> = listOf("en", "es", "ja", "ko", "fr"),
     val translationTone: TranslationTone = TranslationTone.CINEMATIC,
     val translationEngine: TranslationEngine = TranslationEngine.ON_DEVICE,
+    /** Used when [translationEngine] is on-device and fails; null to skip the line. */
+    val fallbackEngine: TranslationEngine? = null,
+    val claudeModel: ClaudeModel = ClaudeModel.HAIKU,
+    val claudeEffort: ClaudeEffort = ClaudeEffort.LOW,
+    val sendImagesToApi: Boolean = false,
     val backdropStyle: BackdropStyle = BackdropStyle.COVER_MASK,
     val displayMode: DisplayMode = DisplayMode.DUAL_STACKED,
     val colorPreset: SubtitleColorPreset = SubtitleColorPreset.WHITE,
@@ -104,6 +135,8 @@ data class TranslationResult(
     val modelUsed: String,
     val latencyMs: Long,
     val fromFrameVision: Boolean,
+    /** The service this line was sent to; null when it stayed on the phone. */
+    val sentTo: TranslationEngine? = null,
 )
 
 sealed interface AiTranslationState {

@@ -48,6 +48,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.ui.components.ApiKeysSheet
 import com.example.ui.components.LanguageDownloadsSheet
 import com.example.ui.components.LanguageSelectionSheet
 import com.example.ui.components.VideoFrameCaptureController
@@ -245,6 +246,17 @@ fun SubGlassApp(
             onSelectSource = { viewModel.selectSourceLanguage(it) },
             onSelectTone = { viewModel.selectTranslationTone(it) },
             onDismiss = { viewModel.closeLanguageMenu() },
+        )
+    }
+
+    if (uiState.isApiKeysOpen) {
+        val savedKeys by viewModel.savedApiKeys.collectAsStateWithLifecycle()
+        ApiKeysSheet(
+            savedKeys = savedKeys,
+            check = uiState.apiKeyCheck,
+            onSave = { engine, key -> viewModel.saveApiKey(engine, key) },
+            onRemove = { viewModel.removeApiKey(it) },
+            onDismiss = { viewModel.closeApiKeys() },
         )
     }
 

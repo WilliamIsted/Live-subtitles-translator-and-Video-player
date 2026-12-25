@@ -464,7 +464,7 @@ fun SeamlessSubtitleOverlay(
                                 )
                             }
 
-                            if (settings.backdropStyle != BackdropStyle.SHADOW_ONLY || isDragging) {
+                            if (settings.backdropStyle != BackdropStyle.SHADOW_ONLY || isDragging || result.sentTo != null) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -488,6 +488,7 @@ fun SeamlessSubtitleOverlay(
                                                 append(result.sourceLanguageCode.uppercase())
                                                 append(" → ")
                                                 append(targetLang.code.uppercase())
+                                                result.sentTo?.let { append(" · VIA ${it.label.uppercase()}") }
                                                 if (result.fromFrameVision) append(" · VISION")
                                                 if (result.latencyMs > 0L) append(" · ${result.latencyMs}ms")
                                             }

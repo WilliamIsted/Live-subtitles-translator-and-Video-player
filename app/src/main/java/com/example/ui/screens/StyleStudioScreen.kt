@@ -30,7 +30,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -56,13 +55,13 @@ import com.example.core.BackdropStyle
 import com.example.core.DisplayMode
 import com.example.core.LanguageCatalog
 import com.example.core.SubtitleColorPreset
-import com.example.core.TranslationEngine
 import com.example.core.TranslationResult
 import com.example.ui.LanguagePickerTarget
 import com.example.ui.MainUiState
 import com.example.ui.SubGlassViewModel
 import com.example.ui.components.HardcodedScanBandOverlay
 import com.example.ui.components.SeamlessSubtitleOverlay
+import com.example.ui.components.TranslationEngineSettings
 import kotlin.math.roundToInt
 
 @Composable
@@ -203,49 +202,16 @@ fun StyleStudioScreen(
             // Translation Engine Card
             item {
                 StudioSectionCard(title = "Translation Engine") {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        TranslationEngine.entries.forEach { engine ->
-                            FilterChip(
-                                selected = engine == settings.translationEngine,
-                                onClick = { viewModel.selectTranslationEngine(engine) },
-                                label = { Text(engine.label) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                    selectedLabelColor = MaterialTheme.colorScheme.primary,
-                                ),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .testTag("engine_chip_${engine.id}"),
-                            )
-                        }
-                    }
-                    Text(
-                        text = when (settings.translationEngine) {
-                            TranslationEngine.ON_DEVICE ->
-                                "Private and works offline after a one-time download per language. " +
-                                    "Can't read Russian, Ukrainian, Greek, Arabic, Hebrew or Thai from the screen."
-                            TranslationEngine.GEMINI ->
-                                "More natural translations in the tone you pick. Sends subtitle images " +
-                                    "and text to Google and needs Firebase set up in this build."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    TranslationEngineSettings(
+                        settings = settings,
+                        onSelectEngine = { viewModel.selectTranslationEngine(it) },
+                        onSelectFallback = { viewModel.selectFallbackEngine(it) },
+                        onSelectClaudeModel = { viewModel.selectClaudeModel(it) },
+                        onSelectClaudeEffort = { viewModel.selectClaudeEffort(it) },
+                        onSendImagesChange = { viewModel.updateSendImages(it) },
+                        onManageLanguages = { viewModel.openLanguageDownloads() },
+                        onManageKeys = { viewModel.openApiKeys() },
                     )
-                    if (settings.translationEngine == TranslationEngine.ON_DEVICE) {
-                        OutlinedButton(
-                            onClick = { viewModel.openLanguageDownloads() },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag("manage_languages_button"),
-                        ) {
-                            Text("Manage language downloads")
-                        }
-                    }
                 }
             }
 

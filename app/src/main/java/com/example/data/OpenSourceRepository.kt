@@ -121,7 +121,7 @@ object OpenSourceRepository {
                 appendLine()
                 appendLine("## Security Notice")
                 appendLine("Environment-specific configuration files (`google-services.json`, `firebase_applet_config.xml`, `.env`, and signing keystores) are intentionally excluded from this export.")
-                appendLine("On-device translation works without them. The optional Gemini engine needs your own Firebase project with Firebase AI Logic enabled.")
+                appendLine("The app contains no API keys. Gemini and Claude are optional and use a key each user adds in the app.")
             }.toByteArray(Charsets.UTF_8)
             zos.putNextEntry(ZipEntry("SubGlass/README.md"))
             zos.write(readme)

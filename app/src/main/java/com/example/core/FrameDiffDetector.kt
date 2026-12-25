@@ -9,7 +9,7 @@ import kotlin.math.sqrt
 
 /**
  * Crops the subtitle region from a video frame and detects visual changes
- * so Gemini Vision is only called when hardcoded subtitle pixels actually change
+ * so subtitles are only read when hardcoded subtitle pixels actually change
  * and contain readable contrast (skipping solid/fade-to-black cuts).
  */
 object FrameDiffDetector {

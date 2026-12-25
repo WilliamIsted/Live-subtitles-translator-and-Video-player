@@ -10,6 +10,8 @@ import androidx.lifecycle.viewModelScope
 import com.example.core.AiTranslationState
 import com.example.core.BackdropStyle
 import com.example.core.CaptureSourceMode
+import com.example.core.ClaudeEffort
+import com.example.core.ClaudeModel
 import com.example.core.DisplayMode
 import com.example.core.FrameDiffDetector
 import com.example.core.ImportedMediaType
@@ -24,6 +26,10 @@ import com.example.core.SubtitleCue
 import com.example.core.TranslationResult
 import com.example.core.TranslationEngine
 import com.example.core.TranslationTone
+import com.example.data.ApiException
+import com.example.data.ApiKeyStore
+import com.example.data.ClaudeApi
+import com.example.data.GeminiApi
 import com.example.data.LanguagePacks
 import com.example.data.PackStatus
 import com.example.data.PreferencesRepository
@@ -55,6 +61,9 @@ import kotlinx.coroutines.withContext
 
 enum class LanguagePickerTarget { SOURCE, TARGET }
 
+/** Progress of checking a newly entered key, or why it was turned down. */
+data class ApiKeyCheck(val engine: TranslationEngine, val isChecking: Boolean, val error: String? = null)
+
 data class MainUiState(
     val settings: OverlaySettings = OverlaySettings(),
     val activeScene: SampleScene = SampleScenes.ALL.first(),
@@ -77,15 +86,25 @@ data class MainUiState(
     val canDrawOverlays: Boolean = false,
     val isLanguageSheetOpen: Boolean = false,
     val isLanguageDownloadsOpen: Boolean = false,
+    val isApiKeysOpen: Boolean = false,
+    val apiKeyCheck: ApiKeyCheck? = null,
     val languagePickerTarget: LanguagePickerTarget = LanguagePickerTarget.TARGET,
     val manualInputText: String = "",
     val historySearchQuery: String = "",
     val favoritesOnly: Boolean = false,
 )
 
-class SubGlassViewModel(application: Application) : AndroidViewModel(application) {
+class SubGlassViewModel @JvmOverloads constructor(
+    application: Application,
+    testTranslators: SubtitleTranslators? = null,
+) : AndroidViewModel(application) {
     private val prefsRepo = PreferencesRepository(application.applicationContext)
-    private val translators = SubtitleTranslators(onWaitingForDownload = ::showDownloadMessage)
+    private val translators = testTranslators ?: SubtitleTranslators(
+        context = application,
+        onWaitingForDownload = ::showDownloadMessage,
+        onHint = ::notifyUser,
+    )
+    private val apiKeys = ApiKeyStore.shared(application)
     private val dao = SubGlassDatabase.getInstance(application.applicationContext).translationDao()
 
     private val _uiState = MutableStateFlow(MainUiState())
@@ -276,9 +295,118 @@ class SubGlassViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun selectTranslationEngine(engine: TranslationEngine) {
+    fun selectTranslationEngine(engine: TranslationEngine) = withKeyFor(engine) {
+        it.copy(translationEngine = engine)
+    }
+
+    fun selectFallbackEngine(engine: TranslationEngine?) = withKeyFor(engine) {
+        it.copy(fallbackEngine = engine)
+    }
+
+    fun selectClaudeModel(model: ClaudeModel) = updateSettings { it.copy(claudeModel = model) }
+
+    fun selectClaudeEffort(effort: ClaudeEffort) = updateSettings { it.copy(claudeEffort = effort) }
+
+    fun updateSendImages(enabled: Boolean) = updateSettings { it.copy(sendImagesToApi = enabled) }
+
+    private fun updateSettings(change: (OverlaySettings) -> OverlaySettings) {
+        viewModelScope.launch { prefsRepo.updateSettings(change) }
+    }
+
+    val savedApiKeys: StateFlow<Set<TranslationEngine>> = apiKeys.saved
+
+    /** A choice that is waiting for the user to add the key it needs. */
+    private var changeAwaitingKey: Pair<TranslationEngine, (OverlaySettings) -> OverlaySettings>? = null
+
+    private fun withKeyFor(engine: TranslationEngine?, change: (OverlaySettings) -> OverlaySettings) {
+        if (engine == null || engine == TranslationEngine.ON_DEVICE || engine in savedApiKeys.value) {
+            updateSettings(change)
+        } else {
+            openApiKeys()
+            changeAwaitingKey = engine to change
+        }
+    }
+
+    fun openApiKeys() {
+        changeAwaitingKey = null
+        _uiState.value = _uiState.value.copy(isApiKeysOpen = true, apiKeyCheck = null)
+    }
+
+    fun closeApiKeys() {
+        changeAwaitingKey = null
+        _uiState.value = _uiState.value.copy(isApiKeysOpen = false, apiKeyCheck = null)
+    }
+
+    fun saveApiKey(engine: TranslationEngine, input: String) {
+        // Pasted keys often carry line breaks or spaces, which are never part of a key.
+        val key = input.filterNot(Char::isWhitespace)
+        if (key.isEmpty() || _uiState.value.apiKeyCheck?.isChecking == true) return
         viewModelScope.launch {
-            prefsRepo.updateSettings { it.copy(translationEngine = engine) }
+            _uiState.value = _uiState.value.copy(apiKeyCheck = ApiKeyCheck(engine, isChecking = true))
+            val error = try {
+                withContext(Dispatchers.IO) {
+                    val api = if (engine == TranslationEngine.CLAUDE) ClaudeApi() else GeminiApi()
+                    api.checkKey(key)
+                    apiKeys.save(engine, key)
+                }
+                null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: ApiException) {
+                e.message
+            } catch (e: Exception) {
+                Log.e(TAG, "Couldn't store the ${engine.id} key", e)
+                "Couldn't save the key on this phone."
+            }
+            _uiState.value = _uiState.value.copy(
+                apiKeyCheck = error?.let { ApiKeyCheck(engine, isChecking = false, error = it) }
+            )
+            if (error == null) {
+                changeAwaitingKey?.takeIf { it.first == engine }?.let { updateSettings(it.second) }
+                changeAwaitingKey = null
+            }
+        }
+    }
+
+    fun removeApiKey(engine: TranslationEngine) {
+        apiKeys.remove(engine)
+        updateSettings {
+            it.copy(
+                translationEngine = if (it.translationEngine == engine) TranslationEngine.ON_DEVICE else it.translationEngine,
+                fallbackEngine = it.fallbackEngine.takeIf { fallback -> fallback != engine },
+            )
+        }
+    }
+
+    /** The engine a "Retranslate" button should offer for this line, if any. */
+    fun retranslateEngine(state: MainUiState, saved: Set<TranslationEngine>): TranslationEngine? {
+        val result = (state.translationState as? AiTranslationState.Active)?.result ?: return null
+        if (result.sentTo != null || result.originalText.isBlank()) return null
+        return state.settings.fallbackEngine?.takeIf { it in saved }
+            ?: TranslationEngine.CLAUDE.takeIf { it in saved }
+            ?: saved.firstOrNull()
+    }
+
+    fun retranslateWith(engine: TranslationEngine) {
+        val current = (_uiState.value.translationState as? AiTranslationState.Active)?.result ?: return
+        val settings = _uiState.value.settings
+        translateJob?.cancel()
+        translateJob = viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(
+                translationState = AiTranslationState.Translating(previewText = current.originalText)
+            )
+            val next = try {
+                AiTranslationState.Active(
+                    withContext(Dispatchers.IO) { translators.retranslate(current, engine, settings) }
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Retranslation failed", e)
+                notifyUser(e.localizedMessage ?: "Couldn't retranslate this line.")
+                AiTranslationState.Active(current)
+            }
+            _uiState.value = _uiState.value.copy(translationState = next)
         }
     }
 
@@ -471,6 +599,7 @@ class SubGlassViewModel(application: Application) : AndroidViewModel(application
         translateJob?.cancel()
         lastInAppFrameSignature = null
         lastVisionOriginal = ""
+        translators.onNewVideo()
 
         viewModelScope.launch {
             val app = getApplication<Application>()
@@ -562,13 +691,7 @@ class SubGlassViewModel(application: Application) : AndroidViewModel(application
                 }
 
                 val result = withContext(Dispatchers.IO) {
-                    translators.forEngine(settings.translationEngine).translateSubtitleFrame(
-                        frameBitmap = bitmap,
-                        sourceLanguageCode = settings.sourceLanguageCode,
-                        targetLanguageCode = settings.targetLanguageCode,
-                        tone = settings.translationTone,
-                        fullImageScan = true,
-                    )
+                    translators.translateFrame(bitmap, settings, manual = true)
                 }
 
                 if (result.detected && result.translatedText.isNotBlank()) {
@@ -764,12 +887,7 @@ class SubGlassViewModel(application: Application) : AndroidViewModel(application
                 )
 
                 val result = withContext(Dispatchers.IO) {
-                    translators.forEngine(settings.translationEngine).translateSubtitleFrame(
-                        frameBitmap = band,
-                        sourceLanguageCode = settings.sourceLanguageCode,
-                        targetLanguageCode = settings.targetLanguageCode,
-                        tone = settings.translationTone,
-                    )
+                    translators.translateFrame(band, settings, manual = force)
                 }
 
                 if (result.detected && result.translatedText.isNotBlank()) {
@@ -781,9 +899,10 @@ class SubGlassViewModel(application: Application) : AndroidViewModel(application
                     if (isNewLine) {
                         saveToHistoryIfNew(result, sourceLabel = _uiState.value.localVideoName.ifBlank { "Hardcoded Video" })
                     }
-                } else if (force) {
-                    _snackbarMessage.tryEmit("No hardcoded subtitle detected in the scan band.")
+                } else {
+                    // Also needed for automatic scans: they are skipped while the state is Translating.
                     _uiState.value = _uiState.value.copy(translationState = AiTranslationState.Idle)
+                    if (force) _snackbarMessage.tryEmit("No hardcoded subtitle detected in the scan band.")
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -819,12 +938,7 @@ class SubGlassViewModel(application: Application) : AndroidViewModel(application
         translateJob?.cancel()
 
         // Zero-latency path: bypass spinner completely when already cached or prefetched.
-        val cached = translators.forEngine(settings.translationEngine).getCachedTranslation(
-            text = text,
-            sourceLanguageCode = settings.sourceLanguageCode,
-            targetLanguageCode = settings.targetLanguageCode,
-            tone = settings.translationTone,
-        )
+        val cached = translators.cached(text, settings)
         if (cached != null) {
             _uiState.value = _uiState.value.copy(
                 translationState = AiTranslationState.Active(cached)
@@ -849,13 +963,7 @@ class SubGlassViewModel(application: Application) : AndroidViewModel(application
             )
             try {
                 val result = withContext(Dispatchers.IO) {
-                    translators.forEngine(settings.translationEngine).translateSubtitleText(
-                        text = text,
-                        sourceLanguageCode = settings.sourceLanguageCode,
-                        targetLanguageCode = settings.targetLanguageCode,
-                        tone = settings.translationTone,
-                        preferFastModel = true,
-                    )
+                    translators.translateText(text, settings)
                 }
                 _uiState.value = _uiState.value.copy(
                     translationState = AiTranslationState.Active(result)
@@ -894,12 +1002,7 @@ class SubGlassViewModel(application: Application) : AndroidViewModel(application
             val idx = currentIndex + offset
             if (idx in cues.indices) {
                 val text = cues[idx].text
-                if (translators.forEngine(settings.translationEngine).getCachedTranslation(
-                        text = text,
-                        sourceLanguageCode = settings.sourceLanguageCode,
-                        targetLanguageCode = settings.targetLanguageCode,
-                        tone = settings.translationTone,
-                    ) == null
+                if (translators.cached(text, settings) == null
                 ) {
                     text
                 } else {
@@ -915,12 +1018,7 @@ class SubGlassViewModel(application: Application) : AndroidViewModel(application
         prefetchJob = viewModelScope.launch(Dispatchers.IO) {
             for (line in upcoming) {
                 if (!isActive) break
-                translators.forEngine(settings.translationEngine).prefetchSubtitleText(
-                    text = line,
-                    sourceLanguageCode = settings.sourceLanguageCode,
-                    targetLanguageCode = settings.targetLanguageCode,
-                    tone = settings.translationTone,
-                )
+                translators.prefetch(line, settings)
             }
         }
     }

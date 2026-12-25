@@ -27,6 +27,9 @@ import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.text.TextUtils
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.RelativeSizeSpan
 import android.util.DisplayMetrics
 import android.util.Log
 import android.util.TypedValue
@@ -38,6 +41,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.example.MainActivity
@@ -140,7 +144,11 @@ class SubtitleOverlayService : Service() {
         super.onCreate()
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         translators = SubtitleTranslators(
+            context = this,
             onWaitingForDownload = { message -> mainHandler.post { showDownloadMessage(message) } },
+            onHint = { message ->
+                mainHandler.post { Toast.makeText(this, message, Toast.LENGTH_LONG).show() }
+            },
         )
         prefsRepository = PreferencesRepository(applicationContext)
         database = SubGlassDatabase.getInstance(applicationContext)
@@ -974,12 +982,7 @@ class SubtitleOverlayService : Service() {
             )
             updatePillStatusIndicator(isBusy = true)
             val result = withContext(Dispatchers.IO) {
-                translators.forEngine(settings.translationEngine).translateSubtitleFrame(
-                    frameBitmap = band,
-                    sourceLanguageCode = settings.sourceLanguageCode,
-                    targetLanguageCode = settings.targetLanguageCode,
-                    tone = settings.translationTone,
-                )
+                translators.translateFrame(band, settings)
             }
             if (result.detected && result.translatedText.isNotBlank()) {
                 val isNewLine = result.originalText != lastOriginalLine
@@ -1016,12 +1019,7 @@ class SubtitleOverlayService : Service() {
     }
 
     private fun retranslateActiveLine(original: String, settings: OverlaySettings) {
-        val cached = translators.forEngine(settings.translationEngine).getCachedTranslation(
-            text = original,
-            sourceLanguageCode = settings.sourceLanguageCode,
-            targetLanguageCode = settings.targetLanguageCode,
-            tone = settings.translationTone,
-        )
+        val cached = translators.cached(original, settings)
         if (cached != null) {
             OverlayStateBridge.updateTranslation(AiTranslationState.Active(cached))
             renderSubtitleResult(cached, settings)
@@ -1031,13 +1029,7 @@ class SubtitleOverlayService : Service() {
             try {
                 updatePillStatusIndicator(isBusy = true)
                 val result = withContext(Dispatchers.IO) {
-                    translators.forEngine(settings.translationEngine).translateSubtitleText(
-                        text = original,
-                        sourceLanguageCode = settings.sourceLanguageCode,
-                        targetLanguageCode = settings.targetLanguageCode,
-                        tone = settings.translationTone,
-                        preferFastModel = true,
-                    )
+                    translators.translateText(original, settings)
                 }
                 if (result.translatedText.isNotBlank()) {
                     OverlayStateBridge.updateTranslation(AiTranslationState.Active(result))
@@ -1077,6 +1069,16 @@ class SubtitleOverlayService : Service() {
         }
     }
 
+    /** Marks lines that left the phone, e.g. "via Claude" in small print under the translation. */
+    private fun withServiceLabel(result: TranslationResult): CharSequence {
+        val service = result.sentTo ?: return result.translatedText
+        val text = SpannableString("${result.translatedText}\nvia ${service.label}")
+        text.setSpan(
+            RelativeSizeSpan(0.55f), result.translatedText.length, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+        )
+        return text
+    }
+
     /** Shown in the subtitle bubble until the line that needed the download is rendered. */
     private fun showDownloadMessage(message: String) {
         val banner = subtitleBannerView ?: return
@@ -1100,7 +1102,7 @@ class SubtitleOverlayService : Service() {
 
         val targetLang = LanguageCatalog.findTarget(settings.targetLanguageCode)
         isShowingDownloadMessage = false
-        transTv.text = result.translatedText
+        transTv.text = withServiceLabel(result)
         transTv.textDirection = if (targetLang.isRtl) View.TEXT_DIRECTION_RTL else View.TEXT_DIRECTION_LTR
 
         if (settings.displayMode != DisplayMode.TRANSLATED_ONLY && result.originalText.isNotBlank()) {

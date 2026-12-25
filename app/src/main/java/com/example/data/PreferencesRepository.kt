@@ -11,6 +11,8 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.core.BackdropStyle
 import com.example.core.CaptureSourceMode
+import com.example.core.ClaudeEffort
+import com.example.core.ClaudeModel
 import com.example.core.DisplayMode
 import com.example.core.OverlaySettings
 import com.example.core.SubtitleColorPreset
@@ -31,6 +33,10 @@ class PreferencesRepository(private val context: Context) {
         val RECENT_TARGETS = stringPreferencesKey("recent_targets")
         val TONE = stringPreferencesKey("translation_tone")
         val ENGINE = stringPreferencesKey("translation_engine")
+        val FALLBACK_ENGINE = stringPreferencesKey("fallback_engine")
+        val CLAUDE_MODEL = stringPreferencesKey("claude_model")
+        val CLAUDE_EFFORT = stringPreferencesKey("claude_effort")
+        val SEND_IMAGES = booleanPreferencesKey("send_images_to_api")
         val BACKDROP_STYLE = stringPreferencesKey("backdrop_style")
         val DISPLAY_MODE = stringPreferencesKey("display_mode")
         val COLOR_PRESET = stringPreferencesKey("color_preset")
@@ -62,6 +68,10 @@ class PreferencesRepository(private val context: Context) {
             recentTargetCodes = recents,
             translationTone = TranslationTone.fromId(this[Keys.TONE] ?: "cinematic"),
             translationEngine = TranslationEngine.fromId(this[Keys.ENGINE].orEmpty()),
+            fallbackEngine = TranslationEngine.HOSTED.firstOrNull { it.id == this[Keys.FALLBACK_ENGINE] },
+            claudeModel = ClaudeModel.fromId(this[Keys.CLAUDE_MODEL].orEmpty()),
+            claudeEffort = ClaudeEffort.fromId(this[Keys.CLAUDE_EFFORT].orEmpty()),
+            sendImagesToApi = this[Keys.SEND_IMAGES] ?: false,
             backdropStyle = BackdropStyle.fromId(this[Keys.BACKDROP_STYLE] ?: "cover"),
             displayMode = DisplayMode.fromId(this[Keys.DISPLAY_MODE] ?: "dual"),
             colorPreset = SubtitleColorPreset.fromId(this[Keys.COLOR_PRESET] ?: "white"),
@@ -93,6 +103,10 @@ class PreferencesRepository(private val context: Context) {
             prefs[Keys.RECENT_TARGETS] = next.recentTargetCodes.take(6).joinToString(",")
             prefs[Keys.TONE] = next.translationTone.id
             prefs[Keys.ENGINE] = next.translationEngine.id
+            prefs[Keys.FALLBACK_ENGINE] = next.fallbackEngine?.id.orEmpty()
+            prefs[Keys.CLAUDE_MODEL] = next.claudeModel.id
+            prefs[Keys.CLAUDE_EFFORT] = next.claudeEffort.id
+            prefs[Keys.SEND_IMAGES] = next.sendImagesToApi
             prefs[Keys.BACKDROP_STYLE] = next.backdropStyle.id
             prefs[Keys.DISPLAY_MODE] = next.displayMode.id
             prefs[Keys.COLOR_PRESET] = next.colorPreset.id

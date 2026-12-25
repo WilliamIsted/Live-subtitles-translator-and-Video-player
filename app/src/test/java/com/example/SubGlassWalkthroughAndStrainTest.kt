@@ -36,6 +36,7 @@ import com.example.core.SampleScenes
 import com.example.core.SrtParser
 import com.example.core.SubtitleColorPreset
 import com.example.core.TranslationResult
+import com.example.core.TranslationEngine
 import com.example.core.TranslationTone
 import com.example.data.OpenSourceRepository
 import com.example.ui.SubGlassApp
@@ -211,6 +212,13 @@ class SubGlassWalkthroughAndStrainTest {
         composeRule.onNodeWithTag("pack_download_zh").assertExists()
         composeRule.onNodeWithTag("close_language_downloads_button").performClick()
         composeRule.waitForIdle()
+
+        // Picking an engine that needs a key asks for one instead of switching.
+        scrollToAndClick("engine_chip_claude")
+        waitForTag("api_keys_sheet")
+        composeRule.onNodeWithTag("close_api_keys_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals(TranslationEngine.ON_DEVICE, viewModel.uiState.value.settings.translationEngine)
 
         BackdropStyle.entries.forEach { style ->
             scrollToAndClick("backdrop_chip_${style.id}")
