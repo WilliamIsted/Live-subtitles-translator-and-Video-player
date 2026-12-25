@@ -6,6 +6,7 @@ import com.example.core.OcrScript
 import com.example.core.OnDeviceText
 import com.google.mlkit.nl.translate.TranslateLanguage
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -83,5 +84,16 @@ class OnDeviceTextTest {
         assertEquals("Mira cómo cambia el mar", OnDeviceText.joinWrappedLines("Mira cómo\n cambia  el mar"))
         assertEquals("雨が止むまで、ここで待とう", OnDeviceText.joinWrappedLines("雨が止むまで、\nここで待とう"))
         assertEquals("- Hola.\n- Adiós.", OnDeviceText.joinWrappedLines("- Hola.\n- Adiós."))
+    }
+
+    @Test
+    fun `translations in the wrong script are recognised`() {
+        assertFalse(OnDeviceText.isInScriptOf("Доброе утро! Какой день.", "en"))
+        assertFalse(OnDeviceText.isInScriptOf("صباح الخير", "es"))
+        assertTrue(OnDeviceText.isInScriptOf("Good morning, Иван!", "en"))
+        assertTrue(OnDeviceText.isInScriptOf("おはよう、John", "ja"))
+        assertTrue(OnDeviceText.isInScriptOf("Доброе утро", "ru"))
+        assertTrue("names stay in Latin letters", OnDeviceText.isInScriptOf("John Smith", "ar"))
+        assertTrue(OnDeviceText.isInScriptOf("", "en"))
     }
 }

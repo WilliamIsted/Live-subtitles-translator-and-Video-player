@@ -1,0 +1,58 @@
+package com.example.data
+
+import android.graphics.Rect
+import com.example.core.OnDeviceText
+import com.example.core.TranslationResult
+
+/** How long after it was last seen a line can still be the same one. */
+private const val LEGIBLE_WINDOW_MS = 10_000L
+
+/** Illegible lines are only told apart by position, so they are checked again this often. */
+private const val ILLEGIBLE_WINDOW_MS = 4_000L
+
+private const val MIN_WIDTH_OVERLAP = 0.8f
+
+/**
+ * Recognises a subtitle that is still on screen. Moving scenery makes each reading of it slightly
+ * different, but it stays in the same place.
+ */
+class RepeatDetector {
+    private class Seen(val context: Any, val reading: SubtitleReading, val result: TranslationResult, val atMs: Long)
+
+    private var last: Seen? = null
+
+    /** [context] is everything besides the subtitle that affects the result. */
+    @Synchronized
+    fun find(reading: SubtitleReading, context: Any, nowMs: Long): TranslationResult? {
+        val seen = last ?: return null
+        if (seen.context != context || seen.reading.isLegible != reading.isLegible) return null
+        if (!isSamePlace(seen.reading.bounds, reading.bounds)) return null
+        if (!reading.isLegible) return seen.result.takeIf { nowMs - seen.atMs <= ILLEGIBLE_WINDOW_MS }
+
+        val tolerance = if (reading.isUnclear || seen.reading.isUnclear) 0.35f else 0.1f
+        val isSameText = OnDeviceText.isSameLine(
+            OnDeviceText.fingerprint(seen.reading.text), OnDeviceText.fingerprint(reading.text), tolerance,
+        )
+        if (!isSameText || nowMs - seen.atMs > LEGIBLE_WINDOW_MS) return null
+        last = Seen(context, reading, seen.result, nowMs)
+        return seen.result
+    }
+
+    @Synchronized
+    fun remember(reading: SubtitleReading, context: Any, result: TranslationResult, nowMs: Long) {
+        last = if (result.detected) Seen(context, reading, result, nowMs) else null
+    }
+
+    @Synchronized
+    fun reset() {
+        last = null
+    }
+
+    private fun isSamePlace(a: Rect, b: Rect): Boolean {
+        val shared = minOf(a.right, b.right) - maxOf(a.left, b.left)
+        val combined = maxOf(a.right, b.right) - minOf(a.left, b.left)
+        val sharedHeight = minOf(a.bottom, b.bottom) - maxOf(a.top, b.top)
+        return combined > 0 && shared >= combined * MIN_WIDTH_OVERLAP &&
+            sharedHeight * 2 >= minOf(a.height(), b.height())
+    }
+}

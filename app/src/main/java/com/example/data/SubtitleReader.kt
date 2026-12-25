@@ -24,13 +24,24 @@ import kotlinx.coroutines.withContext
 // Inputs below this size are unreadable to ML Kit, which rejects them with an exception.
 private const val MIN_IMAGE_SIDE_PX = 32
 
-/** Text found in a picture. [confidence] is 0..1; [bounds] encloses all of the text. */
+/**
+ * Text found in a picture. [confidence] is 0..1; [bounds] encloses all of the text. When
+ * [isLegible] is false there is text at [bounds], but in letters the phone doesn't know.
+ */
 data class SubtitleReading(
     val text: String,
     val script: OcrScript,
     val confidence: Float,
     val bounds: Rect,
-)
+    val isLegible: Boolean = true,
+) {
+    /**
+     * The phone has probably misread this. Measured on sample clips: correct Latin text scores 0.69
+     * and up, and Cyrillic misread as Latin up to 0.60, while correct Asian text can score 0.35.
+     */
+    val isUnclear: Boolean
+        get() = !isLegible || confidence < if (script == OcrScript.LATIN) 0.63f else 0.2f
+}
 
 interface SubtitleReader : AutoCloseable {
     /** Returns null when no text is found. */
@@ -48,8 +59,14 @@ class MlKitSubtitleReader : SubtitleReader {
             val image = InputImage.fromBitmap(bitmap, 0)
             coroutineScope { scripts.map { async { recognize(image, it) } }.awaitAll() }.filterNotNull()
         }
-        val best = OnDeviceText.pickBest(readings.map { OcrCandidate(it.script, it.text) }) ?: return null
-        return readings.first { it.script == best.script }
+        val best = OnDeviceText.pickBest(readings.map { OcrCandidate(it.script, it.text) })
+        return if (best != null) {
+            // Even Russian misread as Latin scores above 0.5; far below that it is noise.
+            readings.first { it.script == best.script }
+                .let { it.copy(isLegible = it.script != OcrScript.LATIN || it.confidence >= 0.35f) }
+        } else {
+            readings.maxByOrNull { it.bounds.width() }?.copy(isLegible = false)
+        }
     }
 
     private suspend fun recognize(image: InputImage, script: OcrScript): SubtitleReading? {

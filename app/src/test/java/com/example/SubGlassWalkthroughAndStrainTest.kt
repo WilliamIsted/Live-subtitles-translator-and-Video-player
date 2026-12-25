@@ -465,7 +465,7 @@ class SubGlassWalkthroughAndStrainTest {
             }
             for ((top, height) in bands) {
                 val cropped = FrameDiffDetector.cropSubtitleBand(bmp, top, height)
-                assertTrue("width must be <= 768", cropped.width <= 768)
+                assertTrue("width must be <= 1280", cropped.width <= 1280)
                 assertTrue("height must be >= 1", cropped.height >= 1)
                 val sig = FrameDiffDetector.computeSignature(cropped)
                 FrameDiffDetector.hasReadableContrast(sig)

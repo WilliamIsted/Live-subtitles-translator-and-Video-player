@@ -67,7 +67,7 @@ fun TranslationEngineSettings(
         )
         settings.fallbackEngine?.let {
             Note(
-                "Sends only that line to ${it.label}, up to ${SubtitleTranslators.MAX_FALLBACK_REQUESTS} " +
+                "Sends only that line to ${it.label}, up to ${SubtitleTranslators.MAX_AUTOMATIC_REQUESTS} " +
                     "times per video. Those subtitles are labelled."
             )
         }

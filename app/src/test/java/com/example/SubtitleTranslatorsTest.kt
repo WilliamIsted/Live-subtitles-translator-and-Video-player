@@ -1,18 +1,21 @@
 package com.example
 
 import android.app.Application
+import android.database.sqlite.SQLiteDatabase
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
 import android.os.Looper
+import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.core.AiTranslationState
 import com.example.core.OcrScript
 import com.example.core.OverlaySettings
 import com.example.core.TranslationEngine
 import com.example.core.TranslationResult
+import com.example.core.TranslationTone
 import com.example.data.ApiException
 import com.example.data.ApiKeyStore
 import com.example.data.ApiPrompt
@@ -24,8 +27,11 @@ import com.example.data.SubtitleReading
 import com.example.data.SubtitleTranslators
 import com.example.data.TextTranslator
 import com.example.data.TranslationApi
+import com.example.data.TranslationTarget
+import com.example.data.local.SubGlassDatabase
 import com.example.ui.SubGlassViewModel
 import javax.crypto.KeyGenerator
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -51,6 +57,7 @@ class SubtitleTranslatorsTest {
     private var onDeviceFails = false
     private var savedKeys = setOf(TranslationEngine.CLAUDE)
     private val prompts = mutableListOf<ApiPrompt>()
+    private val answers = ArrayDeque<String>()
     private val hints = mutableListOf<String>()
 
     private fun reading(text: String, confidence: Float) =
@@ -59,6 +66,7 @@ class SubtitleTranslatorsTest {
     private val api = object : TranslationApi {
         override suspend fun generate(key: String, prompt: ApiPrompt, options: ClaudeOptions): String {
             prompts += prompt
+            answers.removeFirstOrNull()?.let { return it }
             return """{"detected":true,"sourceLanguageCode":"ru","originalText":"Привет","translatedText":"Hello"}"""
         }
         override suspend fun checkKey(key: String) = Unit
@@ -122,6 +130,119 @@ class SubtitleTranslatorsTest {
     }
 
     @Test
+    fun `an answer that is still in the source language is asked for again, then rejected`() {
+        val misread = "Ao6poe yTpo! Kakoi npeKpacHbIM geHb."
+        val untranslated =
+            """{"sourceLanguageCode":"ru","originalText":"Доброе утро!","translatedText":"Доброе утро!"}"""
+        reading = reading(misread, 0.6f)
+        answers += untranslated
+        val result = scan(claude)
+        assertEquals("Hello", result.translatedText)
+        assertEquals("the corrected line is shown, not the misread one", "Привет", result.originalText)
+        assertTrue("must be in English" in prompts.last().text)
+
+        reading = reading("something else entirely", 0.6f)
+        answers += listOf(untranslated, untranslated)
+        assertThrows(ApiException::class.java) { scan(claude) }
+    }
+
+    private fun database(name: String) =
+        Room.databaseBuilder(app, SubGlassDatabase::class.java, name).addMigrations(SubGlassDatabase.MIGRATION_1_2)
+
+    private fun claudeWith(db: SubGlassDatabase) =
+        ApiSubtitleTranslator(TranslationEngine.CLAUDE, api, db.translationCacheDao()) { "key" }
+
+    private val toEnglish = TranslationTarget("auto", "en", TranslationTone.CINEMATIC)
+
+    @Test
+    fun `answers survive a restart and are shared, until the log is cleared`() = runBlocking<Unit> {
+        val db = database("cache-test").build()
+        claudeWith(db).translateText("Привет, друг!", toEnglish, fromFrame = false)
+        val afterRestart = claudeWith(db)
+        assertEquals("Hello", afterRestart.translateText("Привет друг", toEnglish, fromFrame = false).translatedText)
+        assertEquals("nothing sent the second time", 1, prompts.size)
+
+        afterRestart.translateText("Привет, друг!", toEnglish.copy(targetCode = "fr"), fromFrame = false)
+        assertEquals("another language is a new request", 2, prompts.size)
+
+        afterRestart.clearCache()
+        claudeWith(db).translateText("Привет, друг!", toEnglish, fromFrame = false)
+        assertEquals(3, prompts.size)
+        db.close()
+    }
+
+    /** Scans one reading after another and returns how many requests that caused. */
+    private fun requestsFor(settings: OverlaySettings, vararg readings: SubtitleReading): Int {
+        prompts.clear()
+        readings.forEach {
+            reading = it
+            scan(settings)
+        }
+        return prompts.size
+    }
+
+    private val claude = OverlaySettings(translationEngine = TranslationEngine.CLAUDE)
+
+    @Test
+    fun `the same subtitle read differently is sent once`() {
+        // Pairs taken from a phone's log and from the real text reader.
+        assertEquals(1, requestsFor(claude, reading("KTO yKpan Mon opexn?", 0.6f), reading("KTO yKpan MOn opexv?", 0.52f)))
+        assertEquals(
+            1,
+            requestsFor(
+                claude,
+                reading("Ao6poe yTpo! Kakoi npeKpacHbIM geHb.", 0.58f),
+                reading("Ao6poe yTpo! Kakoŭ npeKpacHLIM geHb.", 0.52f),
+                reading("Ao6poeypo! Kakoü npexpacHtM AeHE.", 0.52f),
+            ),
+        )
+    }
+
+    @Test
+    fun `different subtitles are still sent`() {
+        val moved = SubtitleReading("I can come to the party", OcrScript.LATIN, 0.9f, Rect(100, 40, 660, 80))
+        assertEquals(2, requestsFor(claude, reading("I can come to the party", 0.9f), moved.copy(text = "Not that one")))
+        assertEquals(2, requestsFor(claude, reading("9 seconds left to go", 0.6f), reading("8 seconds left to go", 0.6f)))
+        assertEquals(2, requestsFor(claude, reading("I can come with you", 0.9f), reading("I can't come with him", 0.9f)))
+        assertEquals(2, requestsFor(claude, reading("You are leaving now", 0.9f), reading("You are leaving now?", 0.9f)))
+    }
+
+    @Test
+    fun `unknown letters are sent as one picture, and never as gibberish`() {
+        // Bounds and text from the real text reader, for one Arabic subtitle over moving scenery.
+        val arabic = listOf(
+            SubtitleReading("g১০Iglo", OcrScript.DEVANAGARI, 0.19f, Rect(538, 18, 741, 44), isLegible = false),
+            SubtitleReading("০&e", OcrScript.DEVANAGARI, 0.15f, Rect(532, 14, 745, 46), isLegible = false),
+            SubtitleReading("ouodg。", OcrScript.CHINESE, 0.07f, Rect(536, 12, 744, 46), isLegible = false),
+        ).toTypedArray()
+        assertEquals(0, requestsFor(claude, *arabic))
+        assertThrows(OnDeviceException::class.java) { scan(claude, manual = true) }
+
+        val withImages = claude.copy(sendImagesToApi = true)
+        assertEquals(1, requestsFor(withImages, *arabic))
+        assertNotNull(prompts.single().jpegBase64)
+        assertEquals(1, requestsFor(withImages.copy(sourceLanguageCode = "ar"), *arabic))
+    }
+
+    @Test
+    fun `updating the app keeps the translation log`() = runBlocking<Unit> {
+        val file = app.getDatabasePath("upgrade-test").apply { parentFile?.mkdirs() }
+        SQLiteDatabase.openOrCreateDatabase(file, null).use {
+            it.execSQL(
+                "CREATE TABLE `translation_records` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                    "`originalText` TEXT NOT NULL, `translatedText` TEXT NOT NULL, `sourceLanguageCode` TEXT NOT NULL, " +
+                    "`targetLanguageCode` TEXT NOT NULL, `sourceLabel` TEXT NOT NULL, `fromFrameVision` INTEGER NOT NULL, " +
+                    "`latencyMs` INTEGER NOT NULL, `isFavorite` INTEGER NOT NULL, `createdAtMs` INTEGER NOT NULL)"
+            )
+            it.execSQL("INSERT INTO translation_records VALUES (1,'Hola','Hello','es','en','clip',1,5,1,10)")
+            it.version = 1
+        }
+        val db = database("upgrade-test").build()
+        assertEquals("Hello", db.translationDao().observeAll().first().single().translatedText)
+        db.close()
+    }
+
+    @Test
     fun `pictures need permission, are cropped, and are not sent twice`() {
         val russian = withFallback.copy(sourceLanguageCode = "ru")
         reading = reading("PyccKnn", 0.3f)
@@ -151,13 +272,13 @@ class SubtitleTranslatorsTest {
     @Test
     fun `automatic requests stop at the limit until the next video`() {
         onDeviceFails = true
-        repeat(SubtitleTranslators.MAX_FALLBACK_REQUESTS) {
+        repeat(SubtitleTranslators.MAX_AUTOMATIC_REQUESTS) {
             reading = reading("Line $it", 0.9f)
             scan(withFallback)
         }
         reading = reading("One more", 0.9f)
         assertThrows(ApiException::class.java) { scan(withFallback) }
-        assertEquals(SubtitleTranslators.MAX_FALLBACK_REQUESTS, prompts.size)
+        assertEquals(SubtitleTranslators.MAX_AUTOMATIC_REQUESTS, prompts.size)
         translators.onNewVideo()
         assertEquals("Hello", scan(withFallback).translatedText)
     }

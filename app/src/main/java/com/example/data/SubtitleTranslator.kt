@@ -3,6 +3,7 @@ package com.example.data
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Rect
+import android.os.SystemClock
 import android.util.Log
 import com.example.core.LanguageCatalog
 import com.example.core.OcrScript
@@ -10,13 +11,11 @@ import com.example.core.OnDeviceText
 import com.example.core.OverlaySettings
 import com.example.core.TranslationEngine
 import com.example.core.TranslationResult
+import com.example.data.local.SubGlassDatabase
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
 
 private const val TAG = "SubtitleTranslator"
-
-/** Below this, the phone has probably misread the subtitle. */
-private const val MIN_CONFIDENCE = 0.5f
 
 /** Unclear lines in a row before suggesting to choose the language. */
 private const val UNCLEAR_LINES_BEFORE_HINT = 4
@@ -33,8 +32,9 @@ class SubtitleTranslators(
     private val hasKey: (TranslationEngine) -> Boolean,
     private val onHint: (String) -> Unit,
 ) : AutoCloseable {
-    private val fallbackRequests = AtomicInteger()
+    private val automaticRequests = AtomicInteger()
     private val unclearLines = AtomicInteger()
+    private val repeats = RepeatDetector()
 
     constructor(
         context: Context,
@@ -47,15 +47,26 @@ class SubtitleTranslators(
         apis = mapOf(
             TranslationEngine.GEMINI to GeminiApi(),
             TranslationEngine.CLAUDE to ClaudeApi(),
-        ).mapValues { (engine, api) -> ApiSubtitleTranslator(engine, api) { keys.get(engine) } },
+        ).mapValues { (engine, api) ->
+            ApiSubtitleTranslator(engine, api, SubGlassDatabase.getInstance(context).translationCacheDao()) {
+                keys.get(engine)
+            }
+        },
         hasKey = { it in keys.saved.value },
         onHint = onHint,
     )
 
     /** Starts a new count of automatic API requests and unclear lines. */
     fun onNewVideo() {
-        fallbackRequests.set(0)
+        automaticRequests.set(0)
         unclearLines.set(0)
+        repeats.reset()
+    }
+
+    /** Forgets every saved translation, in memory and on the phone. */
+    suspend fun clearCache() {
+        repeats.reset()
+        apis.values.forEach { it.clearCache() }
     }
 
     /** Returns an already translated or prefetched line without doing any work. */
@@ -93,17 +104,34 @@ class SubtitleTranslators(
     ): TranslationResult {
         val source = settings.sourceLanguageCode
         val scripts = OnDeviceText.scriptsFor(source)
-        if (scripts.isEmpty()) return translateUnreadable(frame, settings, manual)
+        val canReadSource = scripts.isNotEmpty()
+        if (!canReadSource) requireImagesFor(settings)
 
-        val reading = reader.read(frame, scripts) ?: return nothingFound(source)
-        val unclear = reading.confidence < MIN_CONFIDENCE
-        if (source == "auto") suggestLanguageIfUnclear(unclear)
-
-        if (unclear && settings.sendImagesToApi) {
-            val api = apis[settings.translationEngine] ?: fallback(settings)
-            if (api != null) return sendImage(api, frame, reading, settings, manual)
+        // Readers for other scripts still find where unknown letters are, though not what they say.
+        val reading = reader.read(frame, scripts.ifEmpty { OcrScript.entries })
+            ?.let { if (canReadSource) it else it.copy(isLegible = false) }
+        if (reading == null) {
+            // The user can see a subtitle that the phone can't find, so let the API look for it.
+            val api = imageApi(settings).takeIf { manual && !canReadSource }
+            return api?.translateImage(frame, null, settings.target()) ?: nothingFound(source)
         }
-        return translate(reading.text, settings, reading.script.fallbackLanguage, fromFrame = true)
+        if (source == "auto") suggestLanguageIfUnclear(reading.isUnclear)
+
+        val context = listOf(settings.target(), settings.translationEngine, settings.fallbackEngine, settings.sendImagesToApi)
+        if (!manual) {
+            repeats.find(reading, context, SystemClock.elapsedRealtime())?.let { return it.copy(latencyMs = 0L) }
+        }
+        val api = if (reading.isUnclear) imageApi(settings) else null
+        val result = when {
+            api != null -> sendImage(api, frame, reading, settings, manual)
+            reading.isLegible -> translate(reading.text, settings, reading.script.fallbackLanguage, fromFrame = true)
+            manual -> throw OnDeviceException(
+                "This phone doesn't know these letters. Add an API key and turn on \"Send subtitle images\" in the Style tab."
+            )
+            else -> nothingFound(source)
+        }
+        repeats.remember(reading, context, result, SystemClock.elapsedRealtime())
+        return result
     }
 
     private suspend fun translate(
@@ -119,44 +147,40 @@ class SubtitleTranslators(
         } catch (e: OnDeviceException) {
             val api = fallback(settings) ?: throw e
             Log.i(TAG, "On-device translation failed; using the API", e)
-            api.translateText(text, target, fromFrame, beforeRequest = ::countFallback)
+            api.translateText(text, target, fromFrame, beforeRequest = ::countAutomaticRequest)
         }
     }
 
+    /** The API to send a picture to, if the user allows that. */
+    private fun imageApi(settings: OverlaySettings): ApiSubtitleTranslator? =
+        if (settings.sendImagesToApi) apis[settings.translationEngine] ?: fallback(settings) else null
+
     /** The source language uses letters the phone can't read, so only a picture can help. */
-    private suspend fun translateUnreadable(
-        frame: Bitmap,
-        settings: OverlaySettings,
-        manual: Boolean,
-    ): TranslationResult {
+    private fun requireImagesFor(settings: OverlaySettings) {
         val name = LanguageCatalog.findSource(settings.sourceLanguageCode).englishName
-        val api = apis[settings.translationEngine] ?: fallback(settings)
-            ?: throw OnDeviceException(
+        if (apis[settings.translationEngine] == null && fallback(settings) == null) {
+            throw OnDeviceException(
                 "This phone can't read $name from the screen. Use a subtitle file, or set up an API key in the Style tab."
             )
+        }
         if (!settings.sendImagesToApi) {
             throw OnDeviceException(
                 "This phone can't read $name. Turn on \"Send subtitle images\" in the Style tab, or use a subtitle file."
             )
         }
-        // The Latin reader still finds where the letters are, though it misreads them.
-        val located = reader.read(frame, listOf(OcrScript.LATIN))
-        if (located == null && !manual) return nothingFound(settings.sourceLanguageCode)
-        return sendImage(api, frame, located, settings, manual)
     }
 
     private suspend fun sendImage(
         api: ApiSubtitleTranslator,
         frame: Bitmap,
-        located: SubtitleReading?,
+        reading: SubtitleReading,
         settings: OverlaySettings,
         manual: Boolean,
     ): TranslationResult {
-        val crop = located?.let { cropTo(frame, it.bounds) } ?: frame
-        val isFallback = settings.translationEngine == TranslationEngine.ON_DEVICE
+        val crop = cropTo(frame, reading.bounds)
         return try {
-            api.translateImage(crop, located?.text, settings.target()) {
-                if (isFallback && !manual) countFallback()
+            api.translateImage(crop, reading.text.takeIf { reading.isLegible }, settings.target()) {
+                if (!manual) countAutomaticRequest()
             }
         } finally {
             if (crop !== frame) crop.recycle()
@@ -166,10 +190,10 @@ class SubtitleTranslators(
     private fun fallback(settings: OverlaySettings): ApiSubtitleTranslator? =
         settings.fallbackEngine?.takeIf(hasKey)?.let(apis::get)
 
-    private fun countFallback() {
-        if (fallbackRequests.incrementAndGet() > MAX_FALLBACK_REQUESTS) {
+    private fun countAutomaticRequest() {
+        if (automaticRequests.incrementAndGet() > MAX_AUTOMATIC_REQUESTS) {
             throw ApiException(
-                "Stopped using your API key after $MAX_FALLBACK_REQUESTS automatic requests for this video."
+                "Stopped using your API key after $MAX_AUTOMATIC_REQUESTS automatic requests for this video."
             )
         }
     }
@@ -202,7 +226,7 @@ class SubtitleTranslators(
     }
 
     companion object {
-        const val MAX_FALLBACK_REQUESTS = 300
+        const val MAX_AUTOMATIC_REQUESTS = 300
 
         /** Cuts out the text plus a small margin, as the reader can clip accents and descenders. */
         fun cropTo(frame: Bitmap, text: Rect): Bitmap {

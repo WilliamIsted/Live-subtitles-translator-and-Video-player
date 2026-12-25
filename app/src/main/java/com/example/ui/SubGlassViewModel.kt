@@ -1067,6 +1067,7 @@ class SubGlassViewModel @JvmOverloads constructor(
     fun clearAllHistory() {
         viewModelScope.launch(Dispatchers.IO) {
             dao.clearAll()
+            translators.clearCache()
         }
         _snackbarMessage.tryEmit("Transcript log cleared")
     }

@@ -1,5 +1,8 @@
 package com.example.core
 
+import java.lang.Character.UnicodeScript
+import kotlin.math.abs
+
 /** Writing systems the on-device text recognizer ships a model for. */
 enum class OcrScript(val fallbackLanguage: String?) {
     JAPANESE("ja"),
@@ -79,7 +82,8 @@ object OnDeviceText {
 
     /**
      * Picks the recognizer output that best matches its own script. Every recognizer also reads
-     * Latin, so a non-Latin one only wins when much of its text is in its native script.
+     * Latin, so a non-Latin one only wins when much of its text is in its native script. Returns
+     * null when nothing fits, which is typical of scripts such as Arabic that no recognizer knows.
      */
     fun pickBest(candidates: List<OcrCandidate>): OcrCandidate? {
         val readable = candidates.filter { c -> c.text.any(Char::isLetter) }
@@ -93,7 +97,6 @@ object OnDeviceText {
             .maxByOrNull { (_, native) -> native }
             ?.first
             ?: readable.firstOrNull { it.script == OcrScript.LATIN }
-            ?: readable.singleOrNull()
     }
 
     private fun nativeLetters(candidate: OcrCandidate): Int {
@@ -112,6 +115,64 @@ object OnDeviceText {
     private fun isKana(c: Char) = c in '\u3041'..'\u3096' || c in '\u30A1'..'\u30FA'
 
     private fun isHan(c: Char) = c in '\u4E00'..'\u9FFF' || c in '\u3400'..'\u4DBF'
+
+    /**
+     * False when a translation is clearly in the wrong language because it is mostly written in
+     * another script, such as Cyrillic for English.
+     */
+    fun isInScriptOf(text: String, targetCode: String): Boolean {
+        val expected = when (toMlKitTag(targetCode)) {
+            "ja" -> setOf(UnicodeScript.HIRAGANA, UnicodeScript.KATAKANA, UnicodeScript.HAN)
+            "ko" -> setOf(UnicodeScript.HANGUL)
+            "zh" -> setOf(UnicodeScript.HAN)
+            "hi" -> setOf(UnicodeScript.DEVANAGARI)
+            "ru", "uk" -> setOf(UnicodeScript.CYRILLIC)
+            "el" -> setOf(UnicodeScript.GREEK)
+            "ar" -> setOf(UnicodeScript.ARABIC)
+            "he" -> setOf(UnicodeScript.HEBREW)
+            "th" -> setOf(UnicodeScript.THAI)
+            else -> setOf(UnicodeScript.LATIN)
+        }
+        // Names and brands often stay in Latin letters, so those never count against a translation.
+        val foreign = text.filter(Char::isLetter).map { UnicodeScript.of(it.code) }
+            .filter { it != UnicodeScript.LATIN && it != UnicodeScript.COMMON && it != UnicodeScript.INHERITED }
+        return foreign.count { it !in expected } * 2 <= text.count(Char::isLetter)
+    }
+
+    /**
+     * Reduces a line to what matters for recognising it again: its letters and digits, and whether
+     * it asks a question. Punctuation and spacing are what readers get wrong most often.
+     */
+    fun fingerprint(text: String): String {
+        val letters = text.lowercase().filter(Char::isLetterOrDigit)
+        return if (letters.isNotEmpty() && text.any { it in "?？؟" }) "$letters?" else letters
+    }
+
+    /**
+     * True when at most [tolerance] of two fingerprints differs, so they are probably one line read
+     * twice. A changed number is never ignored.
+     */
+    fun isSameLine(a: String, b: String, tolerance: Float): Boolean {
+        if (a == b) return true
+        val allowed = (minOf(a.length, b.length) * tolerance).toInt()
+        if (allowed == 0 || abs(a.length - b.length) > allowed) return false
+        if (a.endsWith('?') != b.endsWith('?') || a.filter(Char::isDigit) != b.filter(Char::isDigit)) return false
+        return editDistance(a, b) <= allowed
+    }
+
+    private fun editDistance(a: String, b: String): Int {
+        var previous = IntArray(b.length + 1) { it }
+        for (i in 1..a.length) {
+            val current = IntArray(b.length + 1)
+            current[0] = i
+            for (j in 1..b.length) {
+                val replaced = previous[j - 1] + if (a[i - 1] == b[j - 1]) 0 else 1
+                current[j] = minOf(replaced, previous[j] + 1, current[j - 1] + 1)
+            }
+            previous = current
+        }
+        return previous[b.length]
+    }
 
     /** Rejoins a sentence wrapped over several lines, keeping "- Hi" / "- Hello" speakers apart. */
     fun joinWrappedLines(text: String): String {

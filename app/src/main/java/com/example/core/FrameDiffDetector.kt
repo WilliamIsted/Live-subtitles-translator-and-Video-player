@@ -16,7 +16,8 @@ object FrameDiffDetector {
     private const val SIGNATURE_W = 48
     private const val SIGNATURE_H = 12
     private const val SIGNATURE_COUNT = SIGNATURE_W * SIGNATURE_H
-    private const val MAX_SEND_WIDTH = 768
+    /** Smaller pictures are read faster, but below this Chinese and Arabic are often missed. */
+    private const val MAX_WIDTH = 1280
 
     private val scalePaint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val pixelBufferLocal = ThreadLocal.withInitial { IntArray(SIGNATURE_COUNT) }
@@ -31,17 +32,17 @@ object FrameDiffDetector {
         val srcY = (source.height * safeTop).toInt().coerceIn(0, source.height - 1)
         val srcH = (source.height * safeHeight).toInt().coerceIn(1, source.height - srcY)
 
-        if (source.width <= MAX_SEND_WIDTH) {
+        if (source.width <= MAX_WIDTH) {
             return Bitmap.createBitmap(source, 0, srcY, source.width, srcH)
         }
 
         // Crop AND downscale in a single Bitmap allocation to slash peak memory and GC pauses.
-        val scale = MAX_SEND_WIDTH.toFloat() / source.width.toFloat()
+        val scale = MAX_WIDTH.toFloat() / source.width.toFloat()
         val targetH = maxOf(1, (srcH * scale).toInt())
-        val out = Bitmap.createBitmap(MAX_SEND_WIDTH, targetH, Bitmap.Config.ARGB_8888)
+        val out = Bitmap.createBitmap(MAX_WIDTH, targetH, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)
         val srcRect = Rect(0, srcY, source.width, srcY + srcH)
-        val dstRect = Rect(0, 0, MAX_SEND_WIDTH, targetH)
+        val dstRect = Rect(0, 0, MAX_WIDTH, targetH)
         canvas.drawBitmap(source, srcRect, dstRect, scalePaint)
         return out
     }
