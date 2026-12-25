@@ -9,8 +9,10 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -121,5 +123,46 @@ class LanguagePacksTest {
         assertEquals("Chinese", OnDeviceText.LANGUAGE_PACKS.single { it.tag == "zh" }.name)
         assertFalse(OnDeviceText.LANGUAGE_PACKS.single { it.tag == "ru" }.readableOnScreen)
         assertEquals("Downloading Japanese… (one time, about 30 MB)", OnDeviceText.downloadingMessage(listOf("ja")))
+    }
+
+    @Test
+    fun `download all fetches what is missing, two at a time`() = runTest {
+        var running = 0
+        var most = 0
+        val store = FakeStore("ja").apply {
+            onDownload = {
+                most = maxOf(most, ++running)
+                delay(100)
+                running--
+            }
+        }
+        val packs = packs(store)
+        packs.downloadAll(listOf("ja", "es", "fr", "de", "ko"))
+        runCurrent()
+        assertEquals(2, packs.statuses.value.count { it.value == PackStatus.DOWNLOADING })
+        assertEquals(2, packs.statuses.value.count { it.value == PackStatus.WAITING })
+        advanceTimeBy(1_000)
+        assertEquals(listOf("de", "es", "fr", "ko"), store.requests.sorted())
+        assertEquals(2, most)
+        assertTrue(packs.statuses.value.values.all { it == PackStatus.DOWNLOADED })
+    }
+
+    @Test
+    fun `download all can be stopped, and stops by itself when a download fails`() = runTest {
+        val store = FakeStore().apply { onDownload = { delay(100) } }
+        val packs = packs(store)
+        val languages = listOf("es", "fr", "de", "ko")
+        packs.downloadAll(languages)
+        runCurrent()
+        packs.stopDownloadAll()
+        advanceTimeBy(1_000)
+        assertEquals("the two that had started are finished", setOf("es", "fr"), store.present)
+        assertFalse(packs.statuses.value.containsValue(PackStatus.WAITING))
+
+        store.onDownload = { throw IOException("offline") }
+        packs.downloadAll(languages)
+        advanceTimeBy(1_000)
+        assertTrue("${store.requests}", store.requests.size <= 4)
+        assertFalse(packs.statuses.value.containsValue(PackStatus.WAITING))
     }
 }

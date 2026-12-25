@@ -17,6 +17,7 @@ import com.example.core.FrameDiffDetector
 import com.example.core.ImportedMediaType
 import com.example.core.LanguageCatalog
 import com.example.core.MediaImportHelper
+import com.example.core.OnDeviceText
 import com.example.core.OverlaySettings
 import com.example.core.SampleScene
 import com.example.core.SampleScenes
@@ -288,6 +289,10 @@ class SubGlassViewModel @JvmOverloads constructor(
     }
 
     fun downloadLanguage(tag: String) = LanguagePacks.shared.download(tag)
+
+    fun downloadAllLanguages() = LanguagePacks.shared.downloadAll(OnDeviceText.LANGUAGE_PACKS.map { it.tag })
+
+    fun stopDownloadingLanguages() = LanguagePacks.shared.stopDownloadAll()
 
     fun deleteLanguage(tag: String) = LanguagePacks.shared.delete(tag)
 

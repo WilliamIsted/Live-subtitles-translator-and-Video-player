@@ -35,12 +35,20 @@ class LanguageDownloadsSheetTest {
                         "nl" to PackStatus.DOWNLOADING,
                     ),
                     onDownload = { downloads += it },
+                    onDownloadAll = { downloads += "all" },
+                    onStopDownloadAll = {},
                     onDelete = { deletions += it },
                     onDismiss = {},
                 )
             }
         }
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("download_all_button").performClick()
+        assertEquals("asks before downloading this much", emptyList<String>(), downloads)
+        composeRule.onNodeWithTag("confirm_download_all_button").performClick()
+        assertEquals(listOf("all"), downloads)
+        downloads.clear()
+
         composeRule.onNodeWithTag("pack_download_ar").performClick()
         composeRule.onNodeWithTag("pack_delete_zh").performClick()
         composeRule.onNodeWithTag("pack_download_nl").assertDoesNotExist()

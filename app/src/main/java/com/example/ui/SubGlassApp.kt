@@ -265,6 +265,8 @@ fun SubGlassApp(
         LanguageDownloadsSheet(
             statuses = packStatuses,
             onDownload = { viewModel.downloadLanguage(it) },
+            onDownloadAll = { viewModel.downloadAllLanguages() },
+            onStopDownloadAll = { viewModel.stopDownloadingLanguages() },
             onDelete = { viewModel.deleteLanguage(it) },
             onDismiss = { viewModel.closeLanguageDownloads() },
         )

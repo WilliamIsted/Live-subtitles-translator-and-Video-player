@@ -9,9 +9,11 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -25,7 +27,11 @@ import kotlinx.coroutines.withTimeoutOrNull
 private const val TAG = "LanguagePacks"
 private const val DOWNLOAD_TIMEOUT_MS = 180_000L
 
-enum class PackStatus { NOT_DOWNLOADED, DOWNLOADING, DOWNLOADED, FAILED }
+/** More at once would slow each other down until they time out. */
+private const val PARALLEL_DOWNLOADS = 2
+
+/** [WAITING] languages are in the queue of [LanguagePacks.downloadAll]. */
+enum class PackStatus { NOT_DOWNLOADED, WAITING, DOWNLOADING, DOWNLOADED, FAILED }
 
 /** Where translation models are kept. Languages are ML Kit tags such as "ja". */
 interface LanguagePackStore {
@@ -49,6 +55,9 @@ class LanguagePacks(
     val statuses: StateFlow<Map<String, PackStatus>> = _statuses.asStateFlow()
 
     private val mutex = Mutex()
+
+    @Volatile
+    private var queue: Job? = null
 
     @Volatile
     private var hasListed = false
@@ -95,6 +104,36 @@ class LanguagePacks(
 
     fun download(language: String) {
         scope.launch { ensure(listOf(language)) }
+    }
+
+    /** Downloads what is missing, a few at a time. Stops at the first failure, as the rest would fail too. */
+    fun downloadAll(languages: List<String>) {
+        if (queue?.isActive == true) return
+        queue = scope.launch {
+            refresh()
+            val waiting = missing(languages).filter { _statuses.value[it] != PackStatus.DOWNLOADING }
+            _statuses.update { it + waiting.associateWith { PackStatus.WAITING } }
+            val next = ArrayDeque(waiting)
+            try {
+                coroutineScope {
+                    repeat(PARALLEL_DOWNLOADS) {
+                        launch {
+                            while (true) {
+                                val language = synchronized(next) { next.removeFirstOrNull() } ?: break
+                                if (!ensure(listOf(language))) synchronized(next) { next.clear() }
+                            }
+                        }
+                    }
+                }
+            } finally {
+                _statuses.update { all -> all.filterValues { it != PackStatus.WAITING } }
+            }
+        }
+    }
+
+    /** Languages that are being downloaded already are finished; the others are not started. */
+    fun stopDownloadAll() {
+        queue?.cancel()
     }
 
     fun delete(language: String) {

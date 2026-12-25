@@ -19,16 +19,24 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -45,11 +53,26 @@ import com.example.data.PackStatus
 fun LanguageDownloadsSheet(
     statuses: Map<String, PackStatus>,
     onDownload: (String) -> Unit,
+    onDownloadAll: () -> Unit,
+    onStopDownloadAll: () -> Unit,
     onDelete: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val downloadedCount = OnDeviceText.LANGUAGE_PACKS.count { statuses[it.tag] == PackStatus.DOWNLOADED }
+    val remaining = OnDeviceText.LANGUAGE_PACKS.size - downloadedCount
+    val isDownloadingAll = statuses.containsValue(PackStatus.WAITING)
+    var isConfirming by remember { mutableStateOf(false) }
 
+    if (isConfirming) {
+        ConfirmDownloadAll(
+            remaining = remaining,
+            onConfirm = {
+                isConfirming = false
+                onDownloadAll()
+            },
+            onDismiss = { isConfirming = false },
+        )
+    }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -97,6 +120,22 @@ fun LanguageDownloadsSheet(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(vertical = 10.dp),
             )
+            if (isDownloadingAll) {
+                OutlinedButton(
+                    onClick = onStopDownloadAll,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("stop_download_all_button"),
+                ) {
+                    Text("Stop after the current downloads")
+                }
+            } else if (remaining > 0) {
+                OutlinedButton(
+                    onClick = { isConfirming = true },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("download_all_button"),
+                ) {
+                    Text("Download all (about ${remaining * OnDeviceText.PACK_SIZE_MB} MB)")
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -116,6 +155,24 @@ fun LanguageDownloadsSheet(
             }
         }
     }
+}
+
+@Composable
+private fun ConfirmDownloadAll(remaining: Int, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Download all languages?") },
+        text = {
+            Text(
+                "This downloads $remaining languages, about ${remaining * OnDeviceText.PACK_SIZE_MB} MB in total. " +
+                    "Wi-Fi is best. Keep SubGlass open until it finishes."
+            )
+        },
+        confirmButton = {
+            Button(onClick = onConfirm, modifier = Modifier.testTag("confirm_download_all_button")) { Text("Download all") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }
 
 @Composable
@@ -149,6 +206,7 @@ private fun LanguagePackRow(
                 Text(
                     text = when (status) {
                         PackStatus.NOT_DOWNLOADED -> "Not downloaded"
+                        PackStatus.WAITING -> "Waiting to download"
                         PackStatus.DOWNLOADING -> "Downloading…"
                         PackStatus.DOWNLOADED -> "Ready offline"
                         PackStatus.FAILED -> "Download failed. Check your connection and free space."
@@ -163,7 +221,8 @@ private fun LanguagePackRow(
                 )
             }
             when (status) {
-                PackStatus.NOT_DOWNLOADED -> PackButton(
+                // A waiting language can be fetched right away instead.
+                PackStatus.NOT_DOWNLOADED, PackStatus.WAITING -> PackButton(
                     Icons.Rounded.Download, "Download ${pack.name}", colors.primary, "pack_download_${pack.tag}", onDownload,
                 )
                 PackStatus.FAILED -> PackButton(
