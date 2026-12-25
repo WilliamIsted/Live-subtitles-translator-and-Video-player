@@ -24,6 +24,8 @@ import com.example.core.SubtitleCue
 import com.example.core.TranslationResult
 import com.example.core.TranslationEngine
 import com.example.core.TranslationTone
+import com.example.data.LanguagePacks
+import com.example.data.PackStatus
 import com.example.data.PreferencesRepository
 import com.example.data.SubtitleTranslators
 import com.example.data.local.SubGlassDatabase
@@ -74,6 +76,7 @@ data class MainUiState(
     val overlayStatus: OverlayRuntimeStatus = OverlayRuntimeStatus(),
     val canDrawOverlays: Boolean = false,
     val isLanguageSheetOpen: Boolean = false,
+    val isLanguageDownloadsOpen: Boolean = false,
     val languagePickerTarget: LanguagePickerTarget = LanguagePickerTarget.TARGET,
     val manualInputText: String = "",
     val historySearchQuery: String = "",
@@ -82,7 +85,7 @@ data class MainUiState(
 
 class SubGlassViewModel(application: Application) : AndroidViewModel(application) {
     private val prefsRepo = PreferencesRepository(application.applicationContext)
-    private val translators = SubtitleTranslators(onLanguageDownload = ::notifyUser)
+    private val translators = SubtitleTranslators(onWaitingForDownload = ::showDownloadMessage)
     private val dao = SubGlassDatabase.getInstance(application.applicationContext).translationDao()
 
     private val _uiState = MutableStateFlow(MainUiState())
@@ -247,6 +250,29 @@ class SubGlassViewModel(application: Application) : AndroidViewModel(application
     fun selectTranslationTone(tone: TranslationTone) {
         viewModelScope.launch {
             prefsRepo.updateSettings { it.copy(translationTone = tone) }
+        }
+    }
+
+    val languagePackStatuses: StateFlow<Map<String, PackStatus>> = LanguagePacks.shared.statuses
+
+    fun openLanguageDownloads() {
+        _uiState.value = _uiState.value.copy(isLanguageDownloadsOpen = true)
+        viewModelScope.launch(Dispatchers.IO) { LanguagePacks.shared.refresh() }
+    }
+
+    fun closeLanguageDownloads() {
+        _uiState.value = _uiState.value.copy(isLanguageDownloadsOpen = false)
+    }
+
+    fun downloadLanguage(tag: String) = LanguagePacks.shared.download(tag)
+
+    fun deleteLanguage(tag: String) = LanguagePacks.shared.delete(tag)
+
+    private fun showDownloadMessage(message: String) {
+        // Called from the translation thread; UI state is only changed on the main one.
+        viewModelScope.launch {
+            val waiting = _uiState.value.translationState as? AiTranslationState.Translating ?: return@launch
+            _uiState.value = _uiState.value.copy(translationState = waiting.copy(downloadMessage = message))
         }
     }
 

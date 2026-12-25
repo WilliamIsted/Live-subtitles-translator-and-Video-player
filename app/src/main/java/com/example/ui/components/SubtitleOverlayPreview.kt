@@ -391,14 +391,14 @@ fun SeamlessSubtitleOverlay(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = if (currentState.isVisionScan) {
+                            text = currentState.downloadMessage ?: if (currentState.isVisionScan) {
                                 "Reading hardcoded subtitle & translating to ${targetLang.englishName}…"
                             } else {
                                 "Translating to ${targetLang.englishName}…"
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
+                            maxLines = if (currentState.downloadMessage != null) 2 else 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }

@@ -38,7 +38,6 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
-import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.example.MainActivity
@@ -93,6 +92,7 @@ class SubtitleOverlayService : Service() {
     private var scanJob: Job? = null
     private var lastFrameSignature: ByteArray? = null
     private var lastOriginalLine: String = ""
+    private var isShowingDownloadMessage = false
     private var isQuickMenuVisible = false
     private var isLockButtonVisible = false
     private var currentSettings: OverlaySettings = OverlaySettings()
@@ -140,9 +140,7 @@ class SubtitleOverlayService : Service() {
         super.onCreate()
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         translators = SubtitleTranslators(
-            onLanguageDownload = { message ->
-                mainHandler.post { Toast.makeText(this, message, Toast.LENGTH_LONG).show() }
-            },
+            onWaitingForDownload = { message -> mainHandler.post { showDownloadMessage(message) } },
         )
         prefsRepository = PreferencesRepository(applicationContext)
         database = SubGlassDatabase.getInstance(applicationContext)
@@ -986,7 +984,7 @@ class SubtitleOverlayService : Service() {
             if (result.detected && result.translatedText.isNotBlank()) {
                 val isNewLine = result.originalText != lastOriginalLine
                 lastOriginalLine = result.originalText
-                if (isNewLine || subtitleBannerView?.visibility != View.VISIBLE) {
+                if (isNewLine || isShowingDownloadMessage || subtitleBannerView?.visibility != View.VISIBLE) {
                     OverlayStateBridge.updateTranslation(AiTranslationState.Active(result))
                     renderSubtitleResult(result, settings)
                 }
@@ -1007,6 +1005,7 @@ class SubtitleOverlayService : Service() {
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "Overlay frame translation failed", e)
+            hideDownloadMessage()
             val msg = e.localizedMessage ?: "Frame translation failed"
             OverlayStateBridge.updateTranslation(AiTranslationState.Error(msg))
             OverlayStateBridge.updateStatus { it.copy(lastError = msg) }
@@ -1048,6 +1047,7 @@ class SubtitleOverlayService : Service() {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Re-translation on language switch failed", e)
+                hideDownloadMessage()
                 OverlayStateBridge.updateStatus {
                     it.copy(lastError = e.localizedMessage ?: "Re-translation failed.")
                 }
@@ -1077,12 +1077,29 @@ class SubtitleOverlayService : Service() {
         }
     }
 
+    /** Shown in the subtitle bubble until the line that needed the download is rendered. */
+    private fun showDownloadMessage(message: String) {
+        val banner = subtitleBannerView ?: return
+        originalTextView?.visibility = View.GONE
+        translatedTextView?.textDirection = View.TEXT_DIRECTION_LTR
+        translatedTextView?.text = message
+        banner.visibility = View.VISIBLE
+        isShowingDownloadMessage = true
+    }
+
+    private fun hideDownloadMessage() {
+        if (!isShowingDownloadMessage) return
+        subtitleBannerView?.visibility = View.GONE
+        isShowingDownloadMessage = false
+    }
+
     private fun renderSubtitleResult(result: TranslationResult, settings: OverlaySettings) {
         val banner = subtitleBannerView ?: return
         val origTv = originalTextView ?: return
         val transTv = translatedTextView ?: return
 
         val targetLang = LanguageCatalog.findTarget(settings.targetLanguageCode)
+        isShowingDownloadMessage = false
         transTv.text = result.translatedText
         transTv.textDirection = if (targetLang.isRtl) View.TEXT_DIRECTION_RTL else View.TEXT_DIRECTION_LTR
 

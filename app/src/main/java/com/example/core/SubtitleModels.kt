@@ -108,7 +108,11 @@ data class TranslationResult(
 
 sealed interface AiTranslationState {
     data object Idle : AiTranslationState
-    data class Translating(val previewText: String = "", val isVisionScan: Boolean = false) : AiTranslationState
+    data class Translating(
+        val previewText: String = "",
+        val isVisionScan: Boolean = false,
+        val downloadMessage: String? = null,
+    ) : AiTranslationState
     data class Active(val result: TranslationResult) : AiTranslationState
     data class Error(val message: String) : AiTranslationState
 }

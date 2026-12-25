@@ -13,6 +13,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -199,6 +200,16 @@ class SubGlassWalkthroughAndStrainTest {
         composeRule.waitForIdle()
         waitForTag("language_selection_sheet")
         composeRule.onNodeWithTag("close_language_sheet_button").performClick()
+        composeRule.waitForIdle()
+
+        // The empty-input notice covers the bottom of this small test screen until it times out.
+        composeRule.waitUntil(timeoutMillis = 15_000L) {
+            composeRule.onAllNodesWithText("Type or paste a subtitle line first.").fetchSemanticsNodes().isEmpty()
+        }
+        scrollToAndClick("manage_languages_button")
+        waitForTag("language_downloads_sheet")
+        composeRule.onNodeWithTag("pack_download_zh").assertExists()
+        composeRule.onNodeWithTag("close_language_downloads_button").performClick()
         composeRule.waitForIdle()
 
         BackdropStyle.entries.forEach { style ->

@@ -9,10 +9,21 @@ enum class OcrScript(val fallbackLanguage: String?) {
     LATIN(null),
 }
 
+/** A downloadable translation model, identified by its ML Kit tag. */
+data class LanguagePack(
+    val tag: String,
+    val name: String,
+    val flagEmoji: String,
+    val readableOnScreen: Boolean,
+)
+
 data class OcrCandidate(val script: OcrScript, val text: String)
 
 /** Pure text and language rules used by the on-device engine. */
 object OnDeviceText {
+    const val BUILT_IN_LANGUAGE = "en"
+    const val PACK_SIZE_MB = 30
+
     private const val MIN_NATIVE_LETTERS = 2
     private const val MIN_NATIVE_RATIO = 0.4f
 
@@ -31,6 +42,29 @@ object OnDeviceText {
             "in" -> "id"
             else -> base
         }
+    }
+
+    /** Every language that needs a download. Both Chinese variants share one model. */
+    val LANGUAGE_PACKS: List<LanguagePack> by lazy {
+        LanguageCatalog.TARGET_LANGUAGES
+            .groupBy { requireNotNull(toMlKitTag(it.code)) }
+            .minus(BUILT_IN_LANGUAGE)
+            .map { (tag, variants) ->
+                LanguagePack(
+                    tag = tag,
+                    name = variants.first().englishName.substringBefore(" ("),
+                    flagEmoji = variants.first().flagEmoji,
+                    readableOnScreen = scriptsFor(tag).isNotEmpty(),
+                )
+            }
+            .sortedBy { it.name }
+    }
+
+    fun downloadingMessage(tags: List<String>): String {
+        val names = tags.joinToString(" and ") { tag ->
+            LANGUAGE_PACKS.firstOrNull { it.tag == tag }?.name ?: tag
+        }
+        return "Downloading $names… (one time, about ${tags.size * PACK_SIZE_MB} MB)"
     }
 
     /** Recognizers to try for a source language; empty when its script cannot be read on-device. */

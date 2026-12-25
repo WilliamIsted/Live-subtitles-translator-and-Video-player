@@ -12,11 +12,9 @@ import com.example.core.OcrScript
 import com.example.core.OnDeviceText
 import com.example.core.TranslationResult
 import com.example.core.TranslationTone
-import com.google.mlkit.common.model.RemoteModelManager
 import com.google.mlkit.nl.languageid.LanguageIdentification
 import com.google.mlkit.nl.languageid.LanguageIdentifier
 import com.google.mlkit.nl.translate.TranslateLanguage
-import com.google.mlkit.nl.translate.TranslateRemoteModel
 import com.google.mlkit.nl.translate.Translation
 import com.google.mlkit.nl.translate.Translator
 import com.google.mlkit.nl.translate.TranslatorOptions
@@ -35,13 +33,10 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
-import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
 private const val TAG = "OnDeviceTranslator"
 private const val MODEL_NAME = "on-device"
-private const val DOWNLOAD_TIMEOUT_MS = 180_000L
 
 // Inputs below this size are unreadable to ML Kit, which rejects them with an exception.
 private const val MIN_IMAGE_SIDE_PX = 32
@@ -51,13 +46,12 @@ private const val MIN_IMAGE_SIDE_PX = 32
  * device; the network is only used once per language to download its translation model.
  */
 class OnDeviceSubtitleTranslator(
-    private val onLanguageDownload: (String) -> Unit,
+    private val packs: LanguagePacks,
+    private val onWaitingForDownload: (String) -> Unit,
 ) : SubtitleTranslator, AutoCloseable {
     private val cache = LruCache<String, TranslationResult>(400)
     private val recognizers = ConcurrentHashMap<OcrScript, TextRecognizer>()
     private val translators = ConcurrentHashMap<String, Translator>()
-    private val readyPairs = ConcurrentHashMap.newKeySet<String>()
-    private val announcedLanguages = ConcurrentHashMap.newKeySet<String>()
     private val identifierDelegate = lazy { LanguageIdentification.getClient() }
     private val identifier: LanguageIdentifier by identifierDelegate
 
@@ -229,8 +223,15 @@ class OnDeviceSubtitleTranslator(
     private suspend fun readyTranslator(source: String, target: String): Translator {
         val sourceLanguage = requireSupported(source)
         val targetLanguage = requireSupported(target)
-        val pair = "$source>$target"
-        val translator = translators.getOrPut(pair) {
+        val ready = packs.ensure(listOf(sourceLanguage, targetLanguage)) { missing ->
+            onWaitingForDownload(OnDeviceText.downloadingMessage(missing))
+        }
+        if (!ready) {
+            throw IllegalStateException(
+                "Couldn't download the language. Check your connection and free space, then try again."
+            )
+        }
+        return translators.getOrPut("$source>$target") {
             Translation.getClient(
                 TranslatorOptions.Builder()
                     .setSourceLanguage(sourceLanguage)
@@ -238,48 +239,11 @@ class OnDeviceSubtitleTranslator(
                     .build()
             )
         }
-        if (pair !in readyPairs) {
-            announceDownloads(listOf(sourceLanguage, targetLanguage))
-            // ML Kit keeps downloading if this wait is cancelled, so the next line picks it up.
-            val finished = try {
-                withTimeoutOrNull(DOWNLOAD_TIMEOUT_MS) {
-                    translator.downloadModelIfNeeded().await()
-                    true
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.w(TAG, "Language download failed for $pair", e)
-                null
-            }
-            if (finished == null) {
-                announcedLanguages.removeAll(setOf(sourceLanguage, targetLanguage))
-                throw IllegalStateException(
-                    "Couldn't download the language pack. Check your connection and free space, then try again."
-                )
-            }
-            readyPairs.add(pair)
-        }
-        return translator
     }
 
     private fun requireSupported(tag: String): String =
         TranslateLanguage.fromLanguageTag(tag)
             ?: throw IllegalStateException("On-device mode doesn't support this language ($tag).")
-
-    private suspend fun announceDownloads(languages: List<String>) {
-        val manager = RemoteModelManager.getInstance()
-        val missing = languages.filter { language ->
-            // English is built in to every translator.
-            language != TranslateLanguage.ENGLISH &&
-                !manager.isModelDownloaded(TranslateRemoteModel.Builder(language).build()).await() &&
-                announcedLanguages.add(language)
-        }
-        if (missing.isNotEmpty()) {
-            val names = missing.joinToString(" and ") { Locale.forLanguageTag(it).getDisplayLanguage(Locale.ENGLISH) }
-            onLanguageDownload("Downloading $names for offline use (about 30 MB each)…")
-        }
-    }
 
     /** ML Kit only outputs Simplified Chinese; Android can convert the characters from API 29. */
     private fun toTraditional(text: String): String =

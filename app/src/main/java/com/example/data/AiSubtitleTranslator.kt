@@ -156,7 +156,7 @@ class AiSubtitleTranslator : SubtitleTranslator {
         // getInstance() throws when the build has no google-services.json.
         if (runCatching { FirebaseApp.getInstance() }.isFailure) {
             throw IllegalStateException(
-                "Gemini isn't set up in this build. Switch to the On-device engine in Studio."
+                "Gemini isn't set up in this build. Switch to the On-device engine in the Style tab."
             )
         }
     }

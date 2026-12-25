@@ -48,6 +48,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.ui.components.LanguageDownloadsSheet
 import com.example.ui.components.LanguageSelectionSheet
 import com.example.ui.components.VideoFrameCaptureController
 import com.example.ui.screens.FullscreenVideoPlayerOverlay
@@ -244,6 +245,16 @@ fun SubGlassApp(
             onSelectSource = { viewModel.selectSourceLanguage(it) },
             onSelectTone = { viewModel.selectTranslationTone(it) },
             onDismiss = { viewModel.closeLanguageMenu() },
+        )
+    }
+
+    if (uiState.isLanguageDownloadsOpen) {
+        val packStatuses by viewModel.languagePackStatuses.collectAsStateWithLifecycle()
+        LanguageDownloadsSheet(
+            statuses = packStatuses,
+            onDownload = { viewModel.downloadLanguage(it) },
+            onDelete = { viewModel.deleteLanguage(it) },
+            onDismiss = { viewModel.closeLanguageDownloads() },
         )
     }
 }

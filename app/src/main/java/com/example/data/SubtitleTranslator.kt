@@ -39,8 +39,8 @@ interface SubtitleTranslator {
 }
 
 /** Holds one translator per engine so each keeps its own cache. */
-class SubtitleTranslators(onLanguageDownload: (String) -> Unit) : AutoCloseable {
-    private val onDevice = OnDeviceSubtitleTranslator(onLanguageDownload)
+class SubtitleTranslators(onWaitingForDownload: (String) -> Unit) : AutoCloseable {
+    private val onDevice = OnDeviceSubtitleTranslator(LanguagePacks.shared, onWaitingForDownload)
     private val gemini = AiSubtitleTranslator()
 
     fun forEngine(engine: TranslationEngine): SubtitleTranslator = when (engine) {

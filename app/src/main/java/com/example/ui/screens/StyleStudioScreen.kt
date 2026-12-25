@@ -30,6 +30,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -234,6 +235,17 @@ fun StyleStudioScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    if (settings.translationEngine == TranslationEngine.ON_DEVICE) {
+                        OutlinedButton(
+                            onClick = { viewModel.openLanguageDownloads() },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("manage_languages_button"),
+                        ) {
+                            Text("Manage language downloads")
+                        }
+                    }
                 }
             }
 
