@@ -62,7 +62,10 @@ android {
     debug {
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
-      signingConfig = signingConfigs.getByName("debugConfig")
+      // Outside AI Studio debug.keystore is absent (it is gitignored), so fall back to the
+      // default debug key that the Android Gradle Plugin generates.
+      val hasStudioKeystore = rootProject.file("debug.keystore").exists()
+      signingConfig = signingConfigs.getByName(if (hasStudioKeystore) "debugConfig" else "debug")
     }
   }
   compileOptions {
