@@ -14,6 +14,7 @@ import com.example.core.CaptureSourceMode
 import com.example.core.DisplayMode
 import com.example.core.OverlaySettings
 import com.example.core.SubtitleColorPreset
+import com.example.core.TranslationEngine
 import com.example.core.TranslationTone
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -29,6 +30,7 @@ class PreferencesRepository(private val context: Context) {
         val TARGET_LANG = stringPreferencesKey("target_lang")
         val RECENT_TARGETS = stringPreferencesKey("recent_targets")
         val TONE = stringPreferencesKey("translation_tone")
+        val ENGINE = stringPreferencesKey("translation_engine")
         val BACKDROP_STYLE = stringPreferencesKey("backdrop_style")
         val DISPLAY_MODE = stringPreferencesKey("display_mode")
         val COLOR_PRESET = stringPreferencesKey("color_preset")
@@ -59,6 +61,7 @@ class PreferencesRepository(private val context: Context) {
             targetLanguageCode = this[Keys.TARGET_LANG] ?: "en",
             recentTargetCodes = recents,
             translationTone = TranslationTone.fromId(this[Keys.TONE] ?: "cinematic"),
+            translationEngine = TranslationEngine.fromId(this[Keys.ENGINE].orEmpty()),
             backdropStyle = BackdropStyle.fromId(this[Keys.BACKDROP_STYLE] ?: "cover"),
             displayMode = DisplayMode.fromId(this[Keys.DISPLAY_MODE] ?: "dual"),
             colorPreset = SubtitleColorPreset.fromId(this[Keys.COLOR_PRESET] ?: "white"),
@@ -89,6 +92,7 @@ class PreferencesRepository(private val context: Context) {
             prefs[Keys.TARGET_LANG] = next.targetLanguageCode
             prefs[Keys.RECENT_TARGETS] = next.recentTargetCodes.take(6).joinToString(",")
             prefs[Keys.TONE] = next.translationTone.id
+            prefs[Keys.ENGINE] = next.translationEngine.id
             prefs[Keys.BACKDROP_STYLE] = next.backdropStyle.id
             prefs[Keys.DISPLAY_MODE] = next.displayMode.id
             prefs[Keys.COLOR_PRESET] = next.colorPreset.id

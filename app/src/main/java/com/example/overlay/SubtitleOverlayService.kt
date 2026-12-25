@@ -38,6 +38,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.example.MainActivity
@@ -49,8 +50,8 @@ import com.example.core.FrameDiffDetector
 import com.example.core.LanguageCatalog
 import com.example.core.OverlaySettings
 import com.example.core.TranslationResult
-import com.example.data.AiSubtitleTranslator
 import com.example.data.PreferencesRepository
+import com.example.data.SubtitleTranslators
 import com.example.data.local.SubGlassDatabase
 import com.example.data.local.TranslationRecordEntity
 import kotlinx.coroutines.CancellationException
@@ -69,7 +70,7 @@ class SubtitleOverlayService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var windowManager: WindowManager
-    private lateinit var translator: AiSubtitleTranslator
+    private lateinit var translators: SubtitleTranslators
     private lateinit var prefsRepository: PreferencesRepository
     private lateinit var database: SubGlassDatabase
 
@@ -138,7 +139,11 @@ class SubtitleOverlayService : Service() {
     override fun onCreate() {
         super.onCreate()
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        translator = AiSubtitleTranslator()
+        translators = SubtitleTranslators(
+            onLanguageDownload = { message ->
+                mainHandler.post { Toast.makeText(this, message, Toast.LENGTH_LONG).show() }
+            },
+        )
         prefsRepository = PreferencesRepository(applicationContext)
         database = SubGlassDatabase.getInstance(applicationContext)
         createNotificationChannel()
@@ -146,7 +151,8 @@ class SubtitleOverlayService : Service() {
         serviceScope.launch {
             prefsRepository.settingsFlow.collectLatest { settings ->
                 val targetChanged = settings.targetLanguageCode != currentSettings.targetLanguageCode ||
-                    settings.translationTone != currentSettings.translationTone
+                    settings.translationTone != currentSettings.translationTone ||
+                    settings.translationEngine != currentSettings.translationEngine
                 currentSettings = settings
                 applyOverlayAppearance(settings)
                 updatePillLanguageLabel(settings)
@@ -263,6 +269,7 @@ class SubtitleOverlayService : Service() {
         removeOverlayViews()
         OverlayStateBridge.resetServiceState()
         serviceScope.cancel()
+        translators.close()
         super.onDestroy()
     }
 
@@ -969,7 +976,7 @@ class SubtitleOverlayService : Service() {
             )
             updatePillStatusIndicator(isBusy = true)
             val result = withContext(Dispatchers.IO) {
-                translator.translateSubtitleFrame(
+                translators.forEngine(settings.translationEngine).translateSubtitleFrame(
                     frameBitmap = band,
                     sourceLanguageCode = settings.sourceLanguageCode,
                     targetLanguageCode = settings.targetLanguageCode,
@@ -1010,7 +1017,7 @@ class SubtitleOverlayService : Service() {
     }
 
     private fun retranslateActiveLine(original: String, settings: OverlaySettings) {
-        val cached = translator.getCachedTranslation(
+        val cached = translators.forEngine(settings.translationEngine).getCachedTranslation(
             text = original,
             sourceLanguageCode = settings.sourceLanguageCode,
             targetLanguageCode = settings.targetLanguageCode,
@@ -1025,7 +1032,7 @@ class SubtitleOverlayService : Service() {
             try {
                 updatePillStatusIndicator(isBusy = true)
                 val result = withContext(Dispatchers.IO) {
-                    translator.translateSubtitleText(
+                    translators.forEngine(settings.translationEngine).translateSubtitleText(
                         text = original,
                         sourceLanguageCode = settings.sourceLanguageCode,
                         targetLanguageCode = settings.targetLanguageCode,

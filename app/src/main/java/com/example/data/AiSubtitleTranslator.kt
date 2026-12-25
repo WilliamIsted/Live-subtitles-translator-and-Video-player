@@ -8,6 +8,7 @@ import com.example.core.LanguageCatalog
 import com.example.core.TranslationResult
 import com.example.core.TranslationTone
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Content
@@ -70,7 +71,7 @@ private val visionSubtitleSchema = Schema.obj(
     )
 )
 
-class AiSubtitleTranslator {
+class AiSubtitleTranslator : SubtitleTranslator {
     private val textCache = LruCache<String, TranslationResult>(400)
     private val prefetchInFlight = ConcurrentHashMap.newKeySet<String>()
 
@@ -137,7 +138,7 @@ class AiSubtitleTranslator {
     /**
      * Returns an instant cached translation (0ms) if already translated or prefetched.
      */
-    fun getCachedTranslation(
+    override fun getCachedTranslation(
         text: String,
         sourceLanguageCode: String,
         targetLanguageCode: String,
@@ -149,6 +150,15 @@ class AiSubtitleTranslator {
         val sourceLang = LanguageCatalog.findSource(sourceLanguageCode)
         val key = buildCacheKey(sourceLang.code, targetLang.code, tone, cleaned)
         return textCache.get(key)?.copy(latencyMs = 0L, fromFrameVision = false)
+    }
+
+    private fun requireFirebase() {
+        // getInstance() throws when the build has no google-services.json.
+        if (runCatching { FirebaseApp.getInstance() }.isFailure) {
+            throw IllegalStateException(
+                "Gemini isn't set up in this build. Switch to the On-device engine in Studio."
+            )
+        }
     }
 
     private fun isTransientAiFailure(e: Exception): Boolean {
@@ -212,12 +222,12 @@ class AiSubtitleTranslator {
         return buffer.toString()
     }
 
-    suspend fun translateSubtitleText(
+    override suspend fun translateSubtitleText(
         text: String,
         sourceLanguageCode: String,
         targetLanguageCode: String,
         tone: TranslationTone,
-        preferFastModel: Boolean = true,
+        preferFastModel: Boolean,
     ): TranslationResult {
         val cleaned = text.trim()
         require(cleaned.isNotEmpty()) { "Subtitle text is empty." }
@@ -249,6 +259,7 @@ class AiSubtitleTranslator {
             return cached.copy(latencyMs = 0L, fromFrameVision = false)
         }
 
+        requireFirebase()
         val prompt = content {
             text(
                 "To:$targetCode ($targetEnglishName) | From:$sourceCode | Style:${tone.instruction}\n$cleaned"
@@ -291,7 +302,7 @@ class AiSubtitleTranslator {
     /**
      * Silently warms an upcoming subtitle line into the LRU cache without blocking playback.
      */
-    suspend fun prefetchSubtitleText(
+    override suspend fun prefetchSubtitleText(
         text: String,
         sourceLanguageCode: String,
         targetLanguageCode: String,
@@ -327,12 +338,12 @@ class AiSubtitleTranslator {
      * Multimodal OCR + real-time translation designed for both hardcoded / burned-in
      * video subtitle strips and full imported pictures (screenshots, stills, manga, memes).
      */
-    suspend fun translateSubtitleFrame(
+    override suspend fun translateSubtitleFrame(
         frameBitmap: Bitmap,
         sourceLanguageCode: String,
         targetLanguageCode: String,
         tone: TranslationTone,
-        fullImageScan: Boolean = false,
+        fullImageScan: Boolean,
     ): TranslationResult {
         val targetLang = LanguageCatalog.findTarget(targetLanguageCode)
         val sourceLang = LanguageCatalog.findSource(sourceLanguageCode)
@@ -344,6 +355,7 @@ class AiSubtitleTranslator {
             "Read ONLY burned-in subtitle dialogue (ignore logos/scenery). "
         }
 
+        requireFirebase()
         val prompt = content {
             image(frameBitmap)
             text(

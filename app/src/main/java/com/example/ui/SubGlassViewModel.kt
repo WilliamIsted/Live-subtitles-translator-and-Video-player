@@ -22,9 +22,10 @@ import com.example.core.SrtParser
 import com.example.core.SubtitleColorPreset
 import com.example.core.SubtitleCue
 import com.example.core.TranslationResult
+import com.example.core.TranslationEngine
 import com.example.core.TranslationTone
-import com.example.data.AiSubtitleTranslator
 import com.example.data.PreferencesRepository
+import com.example.data.SubtitleTranslators
 import com.example.data.local.SubGlassDatabase
 import com.example.data.local.TranslationRecordEntity
 import com.example.overlay.OverlayRuntimeStatus
@@ -81,7 +82,7 @@ data class MainUiState(
 
 class SubGlassViewModel(application: Application) : AndroidViewModel(application) {
     private val prefsRepo = PreferencesRepository(application.applicationContext)
-    private val translator = AiSubtitleTranslator()
+    private val translators = SubtitleTranslators(onLanguageDownload = ::notifyUser)
     private val dao = SubGlassDatabase.getInstance(application.applicationContext).translationDao()
 
     private val _uiState = MutableStateFlow(MainUiState())
@@ -132,12 +133,17 @@ class SubGlassViewModel(application: Application) : AndroidViewModel(application
                 val current = _uiState.value
                 val previousTarget = current.settings.targetLanguageCode
                 val previousTone = current.settings.translationTone
+                val previousEngine = current.settings.translationEngine
                 if (current.settings != settings) {
                     _uiState.value = current.copy(settings = settings)
                 }
 
-                // Re-translate immediately when the user switches target language or tone.
-                if (previousTarget != settings.targetLanguageCode || previousTone != settings.translationTone) {
+                // Re-translate immediately when the user switches target language, tone or engine.
+                if (
+                    previousTarget != settings.targetLanguageCode ||
+                    previousTone != settings.translationTone ||
+                    previousEngine != settings.translationEngine
+                ) {
                     lastVisionOriginal = ""
                     prefetchJob?.cancel()
                     val activeText = currentActiveSourceText()
@@ -241,6 +247,12 @@ class SubGlassViewModel(application: Application) : AndroidViewModel(application
     fun selectTranslationTone(tone: TranslationTone) {
         viewModelScope.launch {
             prefsRepo.updateSettings { it.copy(translationTone = tone) }
+        }
+    }
+
+    fun selectTranslationEngine(engine: TranslationEngine) {
+        viewModelScope.launch {
+            prefsRepo.updateSettings { it.copy(translationEngine = engine) }
         }
     }
 
@@ -524,7 +536,7 @@ class SubGlassViewModel(application: Application) : AndroidViewModel(application
                 }
 
                 val result = withContext(Dispatchers.IO) {
-                    translator.translateSubtitleFrame(
+                    translators.forEngine(settings.translationEngine).translateSubtitleFrame(
                         frameBitmap = bitmap,
                         sourceLanguageCode = settings.sourceLanguageCode,
                         targetLanguageCode = settings.targetLanguageCode,
@@ -681,7 +693,7 @@ class SubGlassViewModel(application: Application) : AndroidViewModel(application
 
     /**
      * Captures a live frame from an in-app playing local video TextureView,
-     * crops the subtitle band, checks pixel changes, and runs Gemini Vision OCR + translation
+     * crops the subtitle band, checks pixel changes, and runs text recognition + translation
      * for hardcoded / burned-in subtitles!
      */
     fun scanHardcodedVideoFrame(frameBitmap: Bitmap, force: Boolean = false) {
@@ -726,7 +738,7 @@ class SubGlassViewModel(application: Application) : AndroidViewModel(application
                 )
 
                 val result = withContext(Dispatchers.IO) {
-                    translator.translateSubtitleFrame(
+                    translators.forEngine(settings.translationEngine).translateSubtitleFrame(
                         frameBitmap = band,
                         sourceLanguageCode = settings.sourceLanguageCode,
                         targetLanguageCode = settings.targetLanguageCode,
@@ -781,7 +793,7 @@ class SubGlassViewModel(application: Application) : AndroidViewModel(application
         translateJob?.cancel()
 
         // Zero-latency path: bypass spinner completely when already cached or prefetched.
-        val cached = translator.getCachedTranslation(
+        val cached = translators.forEngine(settings.translationEngine).getCachedTranslation(
             text = text,
             sourceLanguageCode = settings.sourceLanguageCode,
             targetLanguageCode = settings.targetLanguageCode,
@@ -811,7 +823,7 @@ class SubGlassViewModel(application: Application) : AndroidViewModel(application
             )
             try {
                 val result = withContext(Dispatchers.IO) {
-                    translator.translateSubtitleText(
+                    translators.forEngine(settings.translationEngine).translateSubtitleText(
                         text = text,
                         sourceLanguageCode = settings.sourceLanguageCode,
                         targetLanguageCode = settings.targetLanguageCode,
@@ -856,7 +868,7 @@ class SubGlassViewModel(application: Application) : AndroidViewModel(application
             val idx = currentIndex + offset
             if (idx in cues.indices) {
                 val text = cues[idx].text
-                if (translator.getCachedTranslation(
+                if (translators.forEngine(settings.translationEngine).getCachedTranslation(
                         text = text,
                         sourceLanguageCode = settings.sourceLanguageCode,
                         targetLanguageCode = settings.targetLanguageCode,
@@ -877,7 +889,7 @@ class SubGlassViewModel(application: Application) : AndroidViewModel(application
         prefetchJob = viewModelScope.launch(Dispatchers.IO) {
             for (line in upcoming) {
                 if (!isActive) break
-                translator.prefetchSubtitleText(
+                translators.forEngine(settings.translationEngine).prefetchSubtitleText(
                     text = line,
                     sourceLanguageCode = settings.sourceLanguageCode,
                     targetLanguageCode = settings.targetLanguageCode,
@@ -949,6 +961,7 @@ class SubGlassViewModel(application: Application) : AndroidViewModel(application
         stopSamplePlayback()
         prefetchJob?.cancel()
         settingsPersistJob?.cancel()
+        translators.close()
         super.onCleared()
     }
 

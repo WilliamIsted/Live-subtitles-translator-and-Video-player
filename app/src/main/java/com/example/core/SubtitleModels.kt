@@ -56,6 +56,16 @@ enum class CaptureSourceMode(val id: String, val label: String) {
     }
 }
 
+enum class TranslationEngine(val id: String, val label: String) {
+    ON_DEVICE("on_device", "On-device"),
+    GEMINI("gemini", "Gemini");
+
+    companion object {
+        fun fromId(id: String): TranslationEngine =
+            entries.firstOrNull { it.id == id } ?: ON_DEVICE
+    }
+}
+
 enum class ImportedMediaType {
     NONE,
     VIDEO,
@@ -67,6 +77,7 @@ data class OverlaySettings(
     val targetLanguageCode: String = "en",
     val recentTargetCodes: List<String> = listOf("en", "es", "ja", "ko", "fr"),
     val translationTone: TranslationTone = TranslationTone.CINEMATIC,
+    val translationEngine: TranslationEngine = TranslationEngine.ON_DEVICE,
     val backdropStyle: BackdropStyle = BackdropStyle.COVER_MASK,
     val displayMode: DisplayMode = DisplayMode.DUAL_STACKED,
     val colorPreset: SubtitleColorPreset = SubtitleColorPreset.WHITE,
