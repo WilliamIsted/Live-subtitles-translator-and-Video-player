@@ -332,6 +332,46 @@ class SubtitleTranslatorsTest {
         assertTrue(whileScanning.toString(), whileScanning.all { it is AiTranslationState.Active })
     }
 
+    private fun scanBand(text: String?, scenery: Int, settings: OverlaySettings) =
+        runBlocking { translators.translateFrame(SubtitleShapeTest.band(text, scenery), settings) }
+
+    @Test
+    fun `outlined lines in unknown letters are recognised by shape`() {
+        val images = claude.copy(sendImagesToApi = true)
+        fun answer(text: String) =
+            """{"detected":true,"sourceLanguageCode":"ar","originalText":"x","translatedText":"$text"}"""
+        reading = SubtitleReading("০&e", OcrScript.DEVANAGARI, 0.15f, Rect(300, 80, 740, 120), isLegible = false)
+
+        answers += answer("Good morning, my friend.")
+        assertEquals("Good morning, my friend.", scanBand("Sabah alkhayr ya sadiqi", 1, images).translatedText)
+
+        // The next line at the same place must not get the previous translation.
+        answers += answer("Where did the butterfly go?")
+        assertEquals("Where did the butterfly go?", scanBand("Ayna dhahabat alfarasha", 2, images).translatedText)
+
+        // Shown again over other scenery, and even when the reader overlooks it: nothing new is sent.
+        reading = null
+        assertEquals("Good morning, my friend.", scanBand("Sabah alkhayr ya sadiqi", 3, images).translatedText)
+        assertEquals(2, prompts.size)
+        assertFalse("the bubble goes as soon as the line does", scanBand(null, 3, images).detected)
+    }
+
+    @Test
+    fun `a line the reader overlooks is sent by its shape`() {
+        reading = null
+        assertTrue(scanBand("Sabah alkhayr ya sadiqi", 1, claude.copy(sendImagesToApi = true)).detected)
+        assertNotNull(prompts.single().jpegBase64)
+    }
+
+    @Test
+    fun `lettering without a subtitle is not asked about over and over`() {
+        reading = null
+        val nothing = """{"detected":false,"sourceLanguageCode":"","originalText":"","translatedText":""}"""
+        answers += List(5) { nothing }
+        repeat(5) { assertFalse(scanBand("CHANNEL LOGO TEXT", it, claude.copy(sendImagesToApi = true)).detected) }
+        assertEquals(2, prompts.size)
+    }
+
     @Test
     fun `an unknown line survives one missed scan, but not two`() {
         val images = claude.copy(sendImagesToApi = true)

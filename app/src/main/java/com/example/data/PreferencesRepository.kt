@@ -46,7 +46,7 @@ class PreferencesRepository(private val context: Context) {
         val SCAN_BAND_TOP = floatPreferencesKey("scan_band_top_pct")
         val SCAN_BAND_HEIGHT = floatPreferencesKey("scan_band_height_pct")
         val AUTO_SCAN = booleanPreferencesKey("auto_scan_hardcoded")
-        val SCAN_INTERVAL = longPreferencesKey("scan_interval_ms")
+        val SCAN_INTERVAL = longPreferencesKey("scan_interval_ms_2") // Renamed when the default became shorter.
         val SHOW_SHADOW = booleanPreferencesKey("show_text_shadow")
         val CAPTURE_MODE = stringPreferencesKey("capture_source_mode")
         val PASS_THROUGH = booleanPreferencesKey("pass_through_overlay")
@@ -81,7 +81,7 @@ class PreferencesRepository(private val context: Context) {
             scanBandTopPercent = this[Keys.SCAN_BAND_TOP] ?: 0.72f,
             scanBandHeightPercent = this[Keys.SCAN_BAND_HEIGHT] ?: 0.22f,
             autoScanHardcoded = this[Keys.AUTO_SCAN] ?: true,
-            scanIntervalMs = this[Keys.SCAN_INTERVAL] ?: 1300L,
+            scanIntervalMs = this[Keys.SCAN_INTERVAL] ?: 700L,
             showTextShadow = this[Keys.SHOW_SHADOW] ?: true,
             captureMode = CaptureSourceMode.fromId(this[Keys.CAPTURE_MODE] ?: "vision"),
             passThroughOverlay = this[Keys.PASS_THROUGH] ?: false,

@@ -398,7 +398,7 @@ fun StyleStudioScreen(
                         label = "Auto-Scan Interval",
                         valueText = "${"%.1f".format(settings.scanIntervalMs / 1000f)}s",
                         value = settings.scanIntervalMs.toFloat(),
-                        valueRange = 900f..3500f,
+                        valueRange = 400f..3500f,
                         onValueChange = { viewModel.updateScanInterval(it.roundToInt().toLong()) },
                     )
                 }

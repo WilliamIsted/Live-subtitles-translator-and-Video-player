@@ -118,7 +118,7 @@ data class OverlaySettings(
     val scanBandTopPercent: Float = 0.72f,
     val scanBandHeightPercent: Float = 0.22f,
     val autoScanHardcoded: Boolean = true,
-    val scanIntervalMs: Long = 1300L,
+    val scanIntervalMs: Long = 700L,
     val showTextShadow: Boolean = true,
     val captureMode: CaptureSourceMode = CaptureSourceMode.HARDCODED_VISION,
     val passThroughOverlay: Boolean = false,

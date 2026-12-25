@@ -605,6 +605,6 @@ class SubGlassWalkthroughAndStrainTest {
         assertTrue(finalSettings.bottomOffsetPercent.isFinite() && finalSettings.bottomOffsetPercent in 0.04f..0.45f)
         assertTrue(finalSettings.scanBandTopPercent.isFinite() && finalSettings.scanBandTopPercent in 0.10f..0.86f)
         assertTrue(finalSettings.scanBandHeightPercent.isFinite() && finalSettings.scanBandHeightPercent in 0.10f..0.40f)
-        assertTrue(finalSettings.scanIntervalMs in 900L..4000L)
+        assertTrue(finalSettings.scanIntervalMs in 400L..4000L)
     }
 }

@@ -9,6 +9,7 @@ import com.example.core.LanguageCatalog
 import com.example.core.OcrScript
 import com.example.core.OnDeviceText
 import com.example.core.OverlaySettings
+import com.example.core.SubtitleShape
 import com.example.core.TranslationEngine
 import com.example.core.TranslationResult
 import com.example.data.local.SubGlassDatabase
@@ -34,6 +35,7 @@ class SubtitleTranslators(
 ) : AutoCloseable {
     private val automaticRequests = AtomicInteger()
     private val unclearLines = AtomicInteger()
+    private val lines = LineMemory()
     private val repeats = RepeatDetector()
 
     constructor(
@@ -60,11 +62,13 @@ class SubtitleTranslators(
     fun onNewVideo() {
         automaticRequests.set(0)
         unclearLines.set(0)
+        lines.clear()
         repeats.reset()
     }
 
     /** Forgets every saved translation, in memory and on the phone. */
     suspend fun clearCache() {
+        lines.clear()
         repeats.reset()
         apis.values.forEach { it.clearCache() }
     }
@@ -111,12 +115,18 @@ class SubtitleTranslators(
         val canReadSource = scripts.isNotEmpty()
         if (!canReadSource) requireImagesFor(settings)
 
-        val context =
-            listOf(settings.target(), settings.translationEngine, settings.fallbackEngine, settings.sendImagesToApi)
+        val context = listOf(
+            settings.target(), settings.translationEngine, settings.fallbackEngine, settings.sendImagesToApi,
+            settings.scanBandTopPercent, settings.scanBandHeightPercent,
+        )
+        val shape = SubtitleShape.of(frame).takeIf { it.isPresent }
+        if (shape != null && !manual) lines.find(shape, context)?.let { return it.copy(latencyMs = 0L) }
 
         // Readers for other scripts still find where unknown letters are, though not what they say.
         val reading = reader.read(frame, scripts.ifEmpty { OcrScript.entries })
             ?.let { if (canReadSource) it else it.copy(isLegible = false) }
+            // Readers overlook unknown letters now and then, but the shape shows where they are.
+            ?: shape?.let { SubtitleReading("", OcrScript.LATIN, 0f, it.bounds(), isLegible = false) }
         if (reading == null) {
             // The user can see a subtitle that the phone can't find, so let the API look for it.
             val api = imageApi(settings).takeIf { manual && !canReadSource }
@@ -127,11 +137,12 @@ class SubtitleTranslators(
         val api = if (reading.isUnclear) imageApi(settings) else null
         if (source == "auto") suggestLanguageIfUnclear(reading.isUnclear && api == null)
 
-        if (!manual) {
+        // Place alone can't tell two unknown lines apart, so it only counts when there is no shape.
+        if (!manual && (reading.isLegible || shape == null)) {
             repeats.find(reading, context, SystemClock.elapsedRealtime())?.let { return it.copy(latencyMs = 0L) }
         }
         val result = when {
-            api != null -> sendImage(api, frame, reading, settings, manual, onNewLine)
+            api != null -> sendImage(api, frame, reading, shape, settings, manual, onNewLine)
             reading.isLegible ->
                 translate(reading.text, settings, reading.script.fallbackLanguage, fromFrame = true, onNewLine)
             manual -> throw OnDeviceException(
@@ -139,7 +150,12 @@ class SubtitleTranslators(
             )
             else -> nothingFound(source)
         }
-        repeats.remember(reading, context, result, SystemClock.elapsedRealtime())
+        if (shape != null && (result.detected || api != null)) lines.remember(shape, context, result)
+        if (shape != null && !reading.isLegible) {
+            repeats.reset() // The shape tells reliably when this line is gone.
+        } else {
+            repeats.remember(reading, context, result, SystemClock.elapsedRealtime())
+        }
         return result
     }
 
@@ -185,11 +201,13 @@ class SubtitleTranslators(
         api: ApiSubtitleTranslator,
         frame: Bitmap,
         reading: SubtitleReading,
+        shape: SubtitleShape?,
         settings: OverlaySettings,
         manual: Boolean,
         onNewLine: () -> Unit,
     ): TranslationResult {
-        val crop = cropTo(frame, reading.bounds, isPartial = !reading.isLegible)
+        val area = Rect(reading.bounds).apply { if (shape != null) union(shape.bounds()) }
+        val crop = cropTo(frame, area, isPartial = !reading.isLegible && shape == null)
         return try {
             api.translateImage(crop, reading.text.takeIf { reading.isLegible }, settings.target()) {
                 if (!manual) countAutomaticRequest()

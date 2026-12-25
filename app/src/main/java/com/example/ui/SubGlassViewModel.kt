@@ -542,7 +542,7 @@ class SubGlassViewModel @JvmOverloads constructor(
     }
 
     fun updateScanInterval(intervalMs: Long) {
-        val safe = intervalMs.coerceIn(900L, 4000L)
+        val safe = intervalMs.coerceIn(400L, 4000L)
         updateSliderDebounced(
             transform = { it.copy(scanIntervalMs = safe) },
             updatePending = { it.copy(scanIntervalMs = safe) },

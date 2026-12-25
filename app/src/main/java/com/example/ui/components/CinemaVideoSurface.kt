@@ -643,6 +643,7 @@ internal fun VideoFramePollEffect(
 ) {
     LaunchedEffect(localVideoUri, settings.autoScanHardcoded, settings.scanIntervalMs) {
         var lastScanAt = 0L
+        var lastTickAt = 0L
         var lastPos = -1L
         var lastDur = -1L
         var lastPlaying: Boolean? = null
@@ -652,16 +653,18 @@ internal fun VideoFramePollEffect(
                 val pos = player.currentPosition.coerceAtLeast(0L)
                 val dur = player.duration.takeIf { it > 0L } ?: 0L
                 val playing = player.isPlaying
-                if (pos != lastPos || dur != lastDur || playing != lastPlaying) {
+                val now = System.currentTimeMillis()
+                val isTickDue = now - lastTickAt >= 300L && (pos != lastPos || dur != lastDur)
+                if (isTickDue || playing != lastPlaying) {
+                    lastTickAt = now
                     lastPos = pos
                     lastDur = dur
                     lastPlaying = playing
                     onTick(pos, dur, playing)
                 }
 
-                val now = System.currentTimeMillis()
                 if (playing && settings.autoScanHardcoded &&
-                    now - lastScanAt >= settings.scanIntervalMs.coerceIn(900L, 4000L)
+                    now - lastScanAt >= settings.scanIntervalMs.coerceIn(400L, 4000L)
                 ) {
                     lastScanAt = now
                     captureController.captureCurrentFrame()?.let { bitmap ->
@@ -669,7 +672,7 @@ internal fun VideoFramePollEffect(
                     }
                 }
             }
-            delay(300L)
+            delay(100L)
         }
     }
 }

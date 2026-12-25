@@ -937,7 +937,7 @@ class SubtitleOverlayService : Service() {
                         }
                     }
                 }
-                delay(settings.scanIntervalMs.coerceIn(900L, 4000L))
+                delay(settings.scanIntervalMs.coerceIn(400L, 4000L))
             }
         }
     }
