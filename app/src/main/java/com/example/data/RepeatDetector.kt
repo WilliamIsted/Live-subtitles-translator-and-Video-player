@@ -12,6 +12,9 @@ private const val ILLEGIBLE_WINDOW_MS = 4_000L
 
 private const val MIN_WIDTH_OVERLAP = 0.8f
 
+/** The reader often finds only part of an illegible line. */
+private const val MIN_ILLEGIBLE_WIDTH_OVERLAP = 0.5f
+
 /**
  * Recognises a subtitle that is still on screen. Moving scenery makes each reading of it slightly
  * different, but it stays in the same place.
@@ -20,14 +23,21 @@ class RepeatDetector {
     private class Seen(val context: Any, val reading: SubtitleReading, val result: TranslationResult, val atMs: Long)
 
     private var last: Seen? = null
+    private var missedOnce = false
 
     /** [context] is everything besides the subtitle that affects the result. */
     @Synchronized
     fun find(reading: SubtitleReading, context: Any, nowMs: Long): TranslationResult? {
         val seen = last ?: return null
-        if (seen.context != context || seen.reading.isLegible != reading.isLegible) return null
-        if (!isSamePlace(seen.reading.bounds, reading.bounds)) return null
-        if (!reading.isLegible) return seen.result.takeIf { nowMs - seen.atMs <= ILLEGIBLE_WINDOW_MS }
+        if (seen.context != context) return null
+        val bothLegible = seen.reading.isLegible && reading.isLegible
+        val minOverlap = if (bothLegible) MIN_WIDTH_OVERLAP else MIN_ILLEGIBLE_WIDTH_OVERLAP
+        if (!isSamePlace(seen.reading.bounds, reading.bounds, minOverlap)) return null
+        if (!seen.reading.isLegible && reading.isUnclear) {
+            missedOnce = false
+            return seen.result.takeIf { nowMs - seen.atMs <= ILLEGIBLE_WINDOW_MS }
+        }
+        if (!bothLegible) return null
 
         val tolerance = if (reading.isUnclear || seen.reading.isUnclear) 0.35f else 0.1f
         val isSameText = OnDeviceText.isSameLine(
@@ -40,7 +50,25 @@ class RepeatDetector {
 
     @Synchronized
     fun remember(reading: SubtitleReading, context: Any, result: TranslationResult, nowMs: Long) {
+        missedOnce = false
         last = if (result.detected) Seen(context, reading, result, nowMs) else null
+    }
+
+    /**
+     * The reader overlooks illegible lines now and then, so the first time one goes missing it is
+     * assumed to be there still.
+     */
+    @Synchronized
+    fun findAfterMiss(context: Any, nowMs: Long): TranslationResult? {
+        val seen = last
+        if (seen != null && seen.context == context && !seen.reading.isLegible && !missedOnce &&
+            nowMs - seen.atMs <= ILLEGIBLE_WINDOW_MS
+        ) {
+            missedOnce = true
+            return seen.result
+        }
+        last = null
+        return null
     }
 
     @Synchronized
@@ -48,11 +76,11 @@ class RepeatDetector {
         last = null
     }
 
-    private fun isSamePlace(a: Rect, b: Rect): Boolean {
+    private fun isSamePlace(a: Rect, b: Rect, minOverlap: Float): Boolean {
         val shared = minOf(a.right, b.right) - maxOf(a.left, b.left)
         val combined = maxOf(a.right, b.right) - minOf(a.left, b.left)
         val sharedHeight = minOf(a.bottom, b.bottom) - maxOf(a.top, b.top)
-        return combined > 0 && shared >= combined * MIN_WIDTH_OVERLAP &&
+        return combined > 0 && shared >= combined * minOverlap &&
             sharedHeight * 2 >= minOf(a.height(), b.height())
     }
 }

@@ -38,6 +38,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -92,6 +93,10 @@ class VideoFrameCaptureController {
     internal var videoWidth: Int = 0
     internal var videoHeight: Int = 0
     internal var pixelWidthHeightRatio: Float = 1f
+
+    /** Width divided by height of the video as displayed; 0 until it is known. */
+    var videoAspect: Float by mutableFloatStateOf(0f)
+        private set
     private var lastTransformKey: String = ""
     private var activeListener: Player.Listener? = null
 
@@ -144,6 +149,9 @@ class VideoFrameCaptureController {
                     videoSize.pixelWidthHeightRatio
                 } else {
                     1f
+                }
+                if (videoWidth > 0 && videoHeight > 0) {
+                    videoAspect = videoWidth * pixelWidthHeightRatio / videoHeight
                 }
                 lastTransformKey = ""
                 applyAspectFitTransform(textureViewRef)
@@ -407,6 +415,7 @@ fun CinemaVideoPlayerStage(
                 bandTopPercent = settings.scanBandTopPercent,
                 bandHeightPercent = settings.scanBandHeightPercent,
                 visible = showScanGuide,
+                videoAspect = if (isVideo) captureController.videoAspect else 0f,
             )
         }
 
@@ -677,36 +686,41 @@ internal fun TextureVideoPlayer(
 ) {
     val context = LocalContext.current
 
-    AndroidView(
-        modifier = modifier,
-        factory = { ctx ->
-            TextureView(ctx).apply {
+    // The view gets the video's own shape, so captured frames need no correction for black bars.
+    // With a taller view, scans in portrait fullscreen never found the subtitles.
+    val aspect = controller.videoAspect
+    Box(modifier = modifier, contentAlignment = Alignment.Center) {
+        AndroidView(
+            modifier = if (aspect > 0f) Modifier.aspectRatio(aspect) else Modifier.fillMaxSize(),
+            factory = { ctx ->
+                TextureView(ctx).apply {
+                    controller.ensurePlayer(
+                        context = context,
+                        uri = uri,
+                        textureView = this,
+                        onPlayingChanged = onPlayingChanged,
+                        onDurationKnown = onDurationKnown,
+                        onError = onError,
+                    )
+                    addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+                        controller.applyAspectFitTransform(v as? TextureView)
+                    }
+                }
+            },
+            update = { view ->
                 controller.ensurePlayer(
                     context = context,
                     uri = uri,
-                    textureView = this,
+                    textureView = view,
                     onPlayingChanged = onPlayingChanged,
                     onDurationKnown = onDurationKnown,
                     onError = onError,
                 )
-                addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
-                    controller.applyAspectFitTransform(v as? TextureView)
-                }
-            }
-        },
-        update = { view ->
-            controller.ensurePlayer(
-                context = context,
-                uri = uri,
-                textureView = view,
-                onPlayingChanged = onPlayingChanged,
-                onDurationKnown = onDurationKnown,
-                onError = onError,
-            )
-            controller.applyAspectFitTransform(view)
-        },
-        onRelease = { view ->
-            controller.detachTextureView(view)
-        },
-    )
+                controller.applyAspectFitTransform(view)
+            },
+            onRelease = { view ->
+                controller.detachTextureView(view)
+            },
+        )
+    }
 }

@@ -96,16 +96,23 @@ class SubtitleTranslators(
     suspend fun retranslate(result: TranslationResult, engine: TranslationEngine, settings: OverlaySettings) =
         apis.getValue(engine).translateText(result.originalText, settings.target(), result.fromFrameVision)
 
-    /** [manual] is true when the user asked for this scan instead of it running automatically. */
+    /**
+     * [manual] is true when the user asked for this scan instead of it running automatically.
+     * [onNewLine] is called, on any thread, when a line was found that takes time to translate.
+     */
     suspend fun translateFrame(
         frame: Bitmap,
         settings: OverlaySettings,
         manual: Boolean = false,
+        onNewLine: () -> Unit = {},
     ): TranslationResult {
         val source = settings.sourceLanguageCode
         val scripts = OnDeviceText.scriptsFor(source)
         val canReadSource = scripts.isNotEmpty()
         if (!canReadSource) requireImagesFor(settings)
+
+        val context =
+            listOf(settings.target(), settings.translationEngine, settings.fallbackEngine, settings.sendImagesToApi)
 
         // Readers for other scripts still find where unknown letters are, though not what they say.
         val reading = reader.read(frame, scripts.ifEmpty { OcrScript.entries })
@@ -113,18 +120,20 @@ class SubtitleTranslators(
         if (reading == null) {
             // The user can see a subtitle that the phone can't find, so let the API look for it.
             val api = imageApi(settings).takeIf { manual && !canReadSource }
-            return api?.translateImage(frame, null, settings.target()) ?: nothingFound(source)
+            return api?.translateImage(frame, null, settings.target())
+                ?: repeats.findAfterMiss(context, SystemClock.elapsedRealtime())?.copy(latencyMs = 0L)
+                ?: nothingFound(source)
         }
-        if (source == "auto") suggestLanguageIfUnclear(reading.isUnclear)
+        val api = if (reading.isUnclear) imageApi(settings) else null
+        if (source == "auto") suggestLanguageIfUnclear(reading.isUnclear && api == null)
 
-        val context = listOf(settings.target(), settings.translationEngine, settings.fallbackEngine, settings.sendImagesToApi)
         if (!manual) {
             repeats.find(reading, context, SystemClock.elapsedRealtime())?.let { return it.copy(latencyMs = 0L) }
         }
-        val api = if (reading.isUnclear) imageApi(settings) else null
         val result = when {
-            api != null -> sendImage(api, frame, reading, settings, manual)
-            reading.isLegible -> translate(reading.text, settings, reading.script.fallbackLanguage, fromFrame = true)
+            api != null -> sendImage(api, frame, reading, settings, manual, onNewLine)
+            reading.isLegible ->
+                translate(reading.text, settings, reading.script.fallbackLanguage, fromFrame = true, onNewLine)
             manual -> throw OnDeviceException(
                 "This phone doesn't know these letters. Add an API key and turn on \"Send subtitle images\" in the Style tab."
             )
@@ -139,9 +148,11 @@ class SubtitleTranslators(
         settings: OverlaySettings,
         assumedLanguage: String?,
         fromFrame: Boolean,
+        onNewLine: () -> Unit = {},
     ): TranslationResult {
         val target = settings.target()
-        apis[settings.translationEngine]?.let { return it.translateText(text, target, fromFrame) }
+        apis[settings.translationEngine]?.let { return it.translateText(text, target, fromFrame, onNewLine) }
+        if (onDevice.cached(text, target.sourceCode, target.targetCode) == null) onNewLine()
         return try {
             onDevice.translate(text, target.sourceCode, target.targetCode, assumedLanguage, fromFrame)
         } catch (e: OnDeviceException) {
@@ -176,11 +187,13 @@ class SubtitleTranslators(
         reading: SubtitleReading,
         settings: OverlaySettings,
         manual: Boolean,
+        onNewLine: () -> Unit,
     ): TranslationResult {
-        val crop = cropTo(frame, reading.bounds)
+        val crop = cropTo(frame, reading.bounds, isPartial = !reading.isLegible)
         return try {
             api.translateImage(crop, reading.text.takeIf { reading.isLegible }, settings.target()) {
                 if (!manual) countAutomaticRequest()
+                onNewLine()
             }
         } finally {
             if (crop !== frame) crop.recycle()
@@ -228,11 +241,20 @@ class SubtitleTranslators(
     companion object {
         const val MAX_AUTOMATIC_REQUESTS = 300
 
-        /** Cuts out the text plus a small margin, as the reader can clip accents and descenders. */
-        fun cropTo(frame: Bitmap, text: Rect): Bitmap {
-            val margin = maxOf(8, text.height() / 4)
+        /**
+         * Cuts out the text plus a small margin, as the reader can clip accents and descenders. With
+         * [isPartial] it may have found only some of the words, so the cut-out is made wider, and
+         * symmetrical because subtitles are centred.
+         */
+        fun cropTo(frame: Bitmap, text: Rect, isPartial: Boolean = false): Bitmap {
+            val margin = maxOf(8, text.height() / if (isPartial) 2 else 4)
             val area = Rect(text).apply {
                 inset(-margin, -margin)
+                if (isPartial) {
+                    val edge = minOf(left, frame.width - right) - frame.width / 10
+                    left = edge
+                    right = frame.width - edge
+                }
                 if (!intersect(0, 0, frame.width, frame.height)) set(0, 0, frame.width, frame.height)
             }
             return Bitmap.createBitmap(frame, area.left, area.top, area.width(), area.height())

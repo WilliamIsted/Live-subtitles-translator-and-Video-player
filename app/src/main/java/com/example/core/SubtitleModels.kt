@@ -145,6 +145,8 @@ sealed interface AiTranslationState {
         val previewText: String = "",
         val isVisionScan: Boolean = false,
         val downloadMessage: String? = null,
+        /** Started by itself, so it is shown as discreetly as possible. */
+        val isAutomatic: Boolean = false,
     ) : AiTranslationState
     data class Active(val result: TranslationResult) : AiTranslationState
     data class Error(val message: String) : AiTranslationState

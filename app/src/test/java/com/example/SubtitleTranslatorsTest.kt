@@ -11,6 +11,7 @@ import android.os.Looper
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.core.AiTranslationState
+import com.example.core.FrameDiffDetector
 import com.example.core.OcrScript
 import com.example.core.OverlaySettings
 import com.example.core.TranslationEngine
@@ -54,6 +55,7 @@ class SubtitleTranslatorsTest {
     private val frame = Bitmap.createBitmap(768, 100, Bitmap.Config.ARGB_8888)
 
     private var reading: SubtitleReading? = reading("Hola", 0.9f)
+    private var onRead: () -> Unit = {}
     private var onDeviceFails = false
     private var savedKeys = setOf(TranslationEngine.CLAUDE)
     private val prompts = mutableListOf<ApiPrompt>()
@@ -74,7 +76,7 @@ class SubtitleTranslatorsTest {
 
     private val translators = SubtitleTranslators(
         reader = object : SubtitleReader {
-            override suspend fun read(bitmap: Bitmap, scripts: List<OcrScript>) = reading
+            override suspend fun read(bitmap: Bitmap, scripts: List<OcrScript>) = reading.also { onRead() }
             override fun close() = Unit
         },
         onDevice = object : TextTranslator {
@@ -317,6 +319,48 @@ class SubtitleTranslatorsTest {
         autoScan(300) { it is AiTranslationState.Idle }
         reading = reading("Hola", 0.9f)
         autoScan(500) { it is AiTranslationState.Active }
+
+        // The same line again: its translation must stay visible the whole time.
+        val whileScanning = mutableListOf<AiTranslationState>()
+        onRead = { whileScanning += viewModel.uiState.value.translationState }
+        autoScan(200) { whileScanning.isNotEmpty() }
+        repeat(20) {
+            shadowOf(Looper.getMainLooper()).idle()
+            whileScanning += viewModel.uiState.value.translationState
+            Thread.sleep(10)
+        }
+        assertTrue(whileScanning.toString(), whileScanning.all { it is AiTranslationState.Active })
+    }
+
+    @Test
+    fun `an unknown line survives one missed scan, but not two`() {
+        val images = claude.copy(sendImagesToApi = true)
+        reading = SubtitleReading("০&e", OcrScript.DEVANAGARI, 0.15f, Rect(300, 14, 460, 46), isLegible = false)
+        scan(images)
+        reading = null
+        assertTrue(scan(images).detected)
+        assertFalse(scan(images).detected)
+        assertEquals(1, prompts.size)
+    }
+
+    @Test
+    fun `progress is only announced for lines that need translating`() {
+        var announced = 0
+        fun scanCounting() = runBlocking { translators.translateFrame(frame, claude, onNewLine = { announced++ }) }
+        scanCounting()
+        scanCounting()
+        assertEquals(1, announced)
+        reading = reading("Otra frase muy distinta", 0.9f)
+        scanCounting()
+        assertEquals(2, announced)
+    }
+
+    @Test
+    fun `a short line over a still scene counts as a change`() {
+        val scene = ByteArray(576) { 100 }
+        val withLine = scene.copyOf().apply { for (i in 300 until 322) this[i] = 160.toByte() }
+        assertTrue(FrameDiffDetector.hasMeaningfulChange(scene, withLine))
+        assertFalse(FrameDiffDetector.hasMeaningfulChange(scene, ByteArray(576) { 103 }))
     }
 
     @Test

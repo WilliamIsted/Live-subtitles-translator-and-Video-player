@@ -852,13 +852,20 @@ class SubGlassViewModel @JvmOverloads constructor(
         }
         val settings = _uiState.value.settings
         if (!force && !settings.autoScanHardcoded) return
-        if (_uiState.value.translationState is AiTranslationState.Translating && !force) {
+        if (translateJob?.isActive == true && !force) {
             if (!frameBitmap.isRecycled) frameBitmap.recycle()
             return
         }
 
         translateJob?.cancel()
         translateJob = viewModelScope.launch {
+            // The current translation stays up until there is a different line to translate.
+            val showProgress = { isAutomatic: Boolean ->
+                _uiState.value = _uiState.value.copy(
+                    translationState = AiTranslationState.Translating(isVisionScan = true, isAutomatic = isAutomatic)
+                )
+            }
+            val scan = this
             var band: Bitmap? = null
             try {
                 band = withContext(Dispatchers.Default) {
@@ -881,13 +888,15 @@ class SubGlassViewModel @JvmOverloads constructor(
                     return@launch
                 }
                 lastInAppFrameSignature = sig
-
-                _uiState.value = _uiState.value.copy(
-                    translationState = AiTranslationState.Translating(isVisionScan = true)
-                )
+                if (force) showProgress(false)
 
                 val result = withContext(Dispatchers.IO) {
-                    translators.translateFrame(band, settings, manual = force)
+                    translators.translateFrame(
+                        band,
+                        settings,
+                        manual = force,
+                        onNewLine = { if (!force) scan.launch(Dispatchers.Main) { showProgress(true) } },
+                    )
                 }
 
                 if (result.detected && result.translatedText.isNotBlank()) {
@@ -900,7 +909,8 @@ class SubGlassViewModel @JvmOverloads constructor(
                         saveToHistoryIfNew(result, sourceLabel = _uiState.value.localVideoName.ifBlank { "Hardcoded Video" })
                     }
                 } else {
-                    // Also needed for automatic scans: they are skipped while the state is Translating.
+                    // Look again even if the picture stays still: the reader can overlook a line.
+                    lastInAppFrameSignature = null
                     _uiState.value = _uiState.value.copy(translationState = AiTranslationState.Idle)
                     if (force) _snackbarMessage.tryEmit("No hardcoded subtitle detected in the scan band.")
                 }

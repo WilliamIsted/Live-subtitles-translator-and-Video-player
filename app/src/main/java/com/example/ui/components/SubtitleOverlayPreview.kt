@@ -85,15 +85,20 @@ fun HardcodedScanBandOverlay(
     bandHeightPercent: Float,
     visible: Boolean,
     modifier: Modifier = Modifier,
+    videoAspect: Float = 0f,
 ) {
     if (!visible) return
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val topPadding = maxHeight * bandTopPercent.coerceIn(0.05f, 0.88f)
-        val bandHeight = maxHeight * bandHeightPercent.coerceIn(0.10f, 0.40f)
+        // The band is a share of the video, which can be smaller than the space it is shown in.
+        val videoWidth = if (videoAspect > 0f) minOf(maxWidth, maxHeight * videoAspect) else maxWidth
+        val videoHeight = if (videoAspect > 0f) minOf(maxHeight, maxWidth / videoAspect) else maxHeight
+        val sidePadding = (maxWidth - videoWidth) / 2 + 14.dp
+        val topPadding = (maxHeight - videoHeight) / 2 + videoHeight * bandTopPercent.coerceIn(0.05f, 0.88f)
+        val bandHeight = videoHeight * bandHeightPercent.coerceIn(0.10f, 0.40f)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = topPadding, start = 14.dp, end = 14.dp)
+                .padding(top = topPadding, start = sidePadding, end = sidePadding)
                 .height(bandHeight)
                 .clip(RoundedCornerShape(10.dp))
                 .border(
@@ -373,7 +378,16 @@ fun SeamlessSubtitleOverlay(
         when (currentState) {
             is AiTranslationState.Idle -> Unit
 
-            is AiTranslationState.Translating -> {
+            is AiTranslationState.Translating -> if (currentState.isAutomatic && currentState.downloadMessage == null) {
+                // Only a spinner, so the original subtitle stays readable while waiting.
+                Surface(shape = CircleShape, color = containerBg.copy(alpha = maxOf(backdropAlpha, 0.72f))) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.padding(7.dp).size(14.dp).testTag("translating_spinner"),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            } else {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = containerBg.copy(alpha = maxOf(backdropAlpha, 0.72f)),

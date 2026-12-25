@@ -1002,6 +1002,8 @@ class SubtitleOverlayService : Service() {
                     saveRecord(result, settings, sourceLabel = "Screen Overlay")
                 }
             } else {
+                // Look again even if the screen stays still: the reader can overlook a line.
+                lastFrameSignature = null
                 subtitleBannerView?.visibility = View.GONE
             }
         } catch (e: CancellationException) {

@@ -260,6 +260,7 @@ fun FullscreenVideoPlayerOverlay(
                 bandTopPercent = settings.scanBandTopPercent,
                 bandHeightPercent = settings.scanBandHeightPercent,
                 visible = uiState.showScanGuide && controlsVisible,
+                videoAspect = if (isVideo) captureController.videoAspect else 0f,
             )
         }
 
