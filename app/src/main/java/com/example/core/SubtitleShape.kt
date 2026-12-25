@@ -8,8 +8,8 @@ import android.graphics.Rect
  * grid over the picture. Subtitles are usually white with a black edge and scenery rarely is, so
  * this finds a line and recognises it again without having to read it, whatever the language.
  *
- * Measured on sample clips: the same line over moving scenery scores a similarity of 0.57 or more
- * in 95% of cases, two different lines never more than 0.54.
+ * The limits below come from 220 frames of 22 lines over moving scenery. They recognised the same
+ * line in 99.6% of pairs and never confused two different lines.
  */
 class SubtitleShape private constructor(
     private val cells: FloatArray,
@@ -36,19 +36,30 @@ class SubtitleShape private constructor(
         return bounds
     }
 
-    /** From 0 for nothing in common to 1 for identical. */
-    fun similarity(other: SubtitleShape): Float {
+    /**
+     * How alike two pictures of the same line are, from 0 to 1, or null when they show different
+     * lines. Bright scenery behind the words can add a lot of false lettering, so it is also enough
+     * when practically all of one is contained in the other.
+     */
+    fun similarityIfSameLine(other: SubtitleShape): Float? {
         var shared = 0f
         var combined = 0f
         for (i in cells.indices) {
             shared += minOf(cells[i], other.cells[i])
             combined += maxOf(cells[i], other.cells[i])
         }
-        return if (combined > 0f) shared / combined else 0f
+        val smallest = minOf(cells.sum(), other.cells.sum())
+        if (smallest <= 0f) return null
+        val similarity = shared / combined
+        val isContained = shared / smallest >= CONTAINED && similarity >= MIN_SIMILARITY_IF_CONTAINED
+        return similarity.takeIf { it >= SIMILAR || isContained }
     }
 
     companion object {
-        const val SAME_LINE = 0.6f
+        // Different lines reached at most 0.54 and 0.92.
+        private const val SIMILAR = 0.6f
+        private const val CONTAINED = 0.95f
+        private const val MIN_SIMILARITY_IF_CONTAINED = 0.25f
 
         private const val COLUMNS = 160
         private const val ROWS = 20

@@ -42,8 +42,7 @@ class LineMemory {
 
     private fun closest(shape: SubtitleShape, context: Any): Line? =
         lines.filter { it.context == context }
-            .map { it to it.shape.similarity(shape) }
-            .filter { (_, similarity) -> similarity >= SubtitleShape.SAME_LINE }
+            .mapNotNull { line -> line.shape.similarityIfSameLine(shape)?.let { line to it } }
             .maxByOrNull { (_, similarity) -> similarity }
             ?.first
 }

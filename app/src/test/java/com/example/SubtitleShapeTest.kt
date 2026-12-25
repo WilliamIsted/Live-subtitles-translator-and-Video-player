@@ -8,6 +8,8 @@ import android.graphics.Typeface
 import com.example.core.SubtitleShape
 import kotlin.random.Random
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -56,19 +58,34 @@ class SubtitleShapeTest {
         val line = shape("Good morning my friend", scenery = 1)
         assertTrue(line.isPresent)
         for (scenery in 2..12) {
-            val similarity = line.similarity(shape("Good morning my friend", scenery))
-            assertTrue("$similarity", similarity >= SubtitleShape.SAME_LINE)
+            assertNotNull("scenery $scenery", line.similarityIfSameLine(shape("Good morning my friend", scenery)))
         }
-        assertTrue(line.similarity(shape("Good morning my friend", 3, width = 1280)) >= SubtitleShape.SAME_LINE)
+        assertNotNull(line.similarityIfSameLine(shape("Good morning my friend", 3, width = 1280)))
     }
 
     @Test
     fun `different lines in the same place are told apart`() {
         val line = shape("Good morning my friend", scenery = 1)
         listOf("Where did the butterfly", "Good evening your friend", "Who stole all my nuts").forEach {
-            val similarity = line.similarity(shape(it, scenery = 1))
-            assertTrue("$it $similarity", similarity < SubtitleShape.SAME_LINE)
+            assertNull(it, line.similarityIfSameLine(shape(it, scenery = 1)))
         }
+    }
+
+    @Test
+    fun `bright fur behind the words does not hide a known line`() {
+        // White strands on black look like lettering, as they did around the rabbit in a test clip.
+        fun withFur(text: String) = SubtitleShape.of(
+            band(text, scenery = 1).also { bitmap ->
+                val canvas = Canvas(bitmap)
+                val black = Paint().apply { color = Color.BLACK }
+                val white = Paint().apply { color = Color.WHITE; strokeWidth = 3f }
+                canvas.drawRect(300f, 0f, 740f, 70f, black)
+                for (x in 304..736 step 8) canvas.drawLine(x.toFloat(), 2f, x.toFloat(), 22f, white)
+            }
+        )
+        val line = shape("Good morning my friend", scenery = 1)
+        assertNotNull(line.similarityIfSameLine(withFur("Good morning my friend")))
+        assertNull(line.similarityIfSameLine(withFur("Where did the butterfly")))
     }
 
     @Test
